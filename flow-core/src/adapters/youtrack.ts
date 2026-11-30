@@ -6,6 +6,7 @@ import type {
   YtSprintRow,
   YtUserRow,
   YtUsersResult,
+  YtUpdateResult,
   YouTrackPort,
 } from "../ports.ts";
 
@@ -18,6 +19,7 @@ export type {
   YtSprintsResult,
   YtUserRow,
   YtUsersResult,
+  YtUpdateResult,
 } from "../ports.ts";
 
 export function parseParents(links: unknown): string[] {
@@ -257,5 +259,9 @@ export const youtrackAdapter: YouTrackPort = {
         runYt(["issue", "field", "set", id, "Estimation", input.estimation, "--type", "period"]),
       );
     return { ok: true, id, url: `https://youtrack.realt.by/issue/${id}`, warnings };
+  },
+  updateIssueDescription(id, description): YtUpdateResult {
+    const run = runYt(["issue", "update", id, "--description-file", "-"], description);
+    return run.ok ? { ok: true } : { ok: false, error: run.error };
   },
 };

@@ -37,6 +37,14 @@ export interface RepoConfig {
   pair: string | null;
   baseBranch: string;
   service?: string;
+  env?: boolean;
+}
+
+export interface AccessEntry {
+  repos: string[];
+  role: string;
+  login: string;
+  password: string;
 }
 
 export interface Config {
@@ -52,6 +60,7 @@ export interface Config {
   maxSlots: number;
   healthcheck: { intervalSec: number; okStatuses?: number[] };
   repos: Record<string, RepoConfig>;
+  access?: AccessEntry[];
 }
 
 export interface Evidence {

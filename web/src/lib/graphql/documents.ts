@@ -160,6 +160,28 @@ export const QUERY_CONFIG = gql`
   }
 `;
 
+export const QUERY_ACCESS = gql`
+  query Access {
+    access {
+      repos
+      role
+      login
+      password
+    }
+  }
+`;
+
+export const MUTATION_SAVE_ACCESS = gql`
+  mutation SaveAccess($taskId: String, $entries: [AccessEntryInput!]!) {
+    saveAccess(taskId: $taskId, entries: $entries) {
+      ok
+      output
+      error
+      err
+    }
+  }
+`;
+
 export const QUERY_BRANCH_NAMES = gql`
   query BranchNames($parentId: String, $part: String) {
     branchNames(parentId: $parentId, part: $part)

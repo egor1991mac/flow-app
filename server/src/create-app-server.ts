@@ -17,20 +17,37 @@ const EXT: Record<string, string> = {
   "image/svg+xml": "svg",
 };
 
+const FITS = new Set(["inside", "cover", "contain", "fill", "outside"]);
+
+const num = (value: unknown, min: number, max: number, fallback: number) => {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, Math.round(parsed)));
+};
+
 const convertImage = (req: express.Request, res: express.Response) => {
   const body: unknown = req.body;
   if (!Buffer.isBuffer(body) || body.length === 0) {
     res.status(400).type("text/plain").send("пустое тело: ожидались байты изображения");
     return;
   }
-  const quality = Math.min(100, Math.max(1, Number(req.query.quality) || 80));
   const ext = EXT[String(req.headers["content-type"])] ?? "png";
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flow-image-"));
   const input = path.join(dir, `in.${ext}`);
   const output = path.join(dir, "out.webp");
   try {
     fs.writeFileSync(input, body);
-    if (!imageAdapter.convert(input, output, quality)) {
+    const fit = FITS.has(String(req.query.fit)) ? String(req.query.fit) : "inside";
+    const converted = imageAdapter.convert(input, output, {
+      quality: num(req.query.quality, 1, 100, 80),
+      width: num(req.query.width, 0, 20000, 0),
+      height: num(req.query.height, 0, 20000, 0),
+      fit,
+      effort: num(req.query.effort, 0, 6, 4),
+    });
+    if (!converted) {
       res.status(422).type("text/plain").send(lastImageError || "sharp-cli не смог конвертировать файл");
       return;
     }

@@ -30,6 +30,34 @@ function orcaError(stdout: string, stderr: string): string {
   return text.slice(0, 300) || "orca: нет ответа";
 }
 
+function orcaProjectId(remoteUrl: string | null): string | null {
+  if (!remoteUrl) return null;
+  const url = remoteUrl.replace(/\.git$/, "");
+  if (url.startsWith("git@")) {
+    const rest = url.slice(4);
+    const colon = rest.indexOf(":");
+    return colon > 0 ? `git:${rest.slice(0, colon)}/${rest.slice(colon + 1)}` : null;
+  }
+  if (url.startsWith("https://")) return `git:${url.slice(8)}`;
+  if (url.startsWith("ssh://git@")) return `git:${url.slice(10)}`;
+  return null;
+}
+
+function repoKnown(path: string): boolean {
+  const r = spawnSync("orca", ["repo", "list", "--json"], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: 20000,
+  });
+  if (r.status !== 0) return false;
+  try {
+    const repos = JSON.parse(r.stdout)?.result?.repos;
+    return Array.isArray(repos) && repos.some((x: { path?: unknown }) => x?.path === path);
+  } catch {
+    return false;
+  }
+}
+
 function worktreeSelector(path: string): string {
   const r = spawnSync("orca", ["repo", "show", "--repo", `path:${path}`, "--json"], {
     encoding: "utf8",
@@ -49,29 +77,35 @@ function worktreeSelector(path: string): string {
 export const orcaSpace: SpacePort = {
   available: orcaAvailable,
   registerFolder(path) {
-    return orca(["repo", "add", "--path", path, "--kind", "folder"]);
+    if (!repoKnown(path) && !orca(["repo", "add", "--path", path, "--kind", "folder"])) return false;
+    orca(["repo", "unhide", "--repo", `path:${path}`]);
+    return true;
   },
-  registerWorktree(path, projectId) {
+  registerWorktree(path) {
+    if (repoKnown(path)) return true;
+    const remote = spawnSync("git", ["-C", path, "remote", "get-url", "origin"], { encoding: "utf8" });
+    const projectId = remote.status === 0 ? orcaProjectId(remote.stdout.trim()) : null;
+    if (!projectId) return false;
     return orca(["project", "setup-existing-folder", "--project", projectId, "--host", "local", "--path", path, "--kind", "git"]);
   },
   setWorktree(path, parent, display, comment) {
-    const args = ["worktree", "set", "--worktree", `path:${path}`];
-    if (parent) args.push("--parent-worktree", `path:${parent}`);
+    const args = ["worktree", "set", "--worktree", worktreeSelector(path)];
+    if (parent) args.push("--parent-worktree", worktreeSelector(parent));
     else args.push("--no-parent");
     args.push("--display-name", display, "--comment", comment);
     return orca(args);
   },
   createTerminal(path, title, command) {
-    return orca(["terminal", "create", "--worktree", `path:${path}`, "--title", title, "--command", command]);
+    return orca(["terminal", "create", "--worktree", `path:${path}`, "--title", title, "--command", command, "--keep-open"]);
   },
   createTab(path, url) {
     return orca(["tab", "create", "--url", url, "--worktree", `path:${path}`]);
   },
   launchAgent(path, prompt) {
-    return orca(["agent", "launch", "--agent", "opencode", "--surface", "chat", "--worktree", `path:${path}`, "--prompt", prompt]);
+    return orca(["agent", "launch", "--agent", "opencode", "--surface", "chat", "--worktree", worktreeSelector(path), "--prompt", prompt]);
   },
   listAgents(path) {
-    const r = spawnSync("orca", ["agent", "list", "--worktree", `path:${path}`, "--json"], {
+    const r = spawnSync("orca", ["agent", "list", "--worktree", worktreeSelector(path), "--json"], {
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,
       timeout: 20000,
@@ -122,6 +156,22 @@ export const orcaSpace: SpacePort = {
   closeTerminals(path) {
     orca(["terminal", "close", "--worktree", `path:${path}`, "--all"]);
   },
+  closeTerminalsByTitle(path, titlePrefix) {
+    const r = spawnSync("orca", ["terminal", "list", "--worktree", `path:${path}`, "--json"], {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+      timeout: 20000,
+    });
+    try {
+      for (const t of JSON.parse(r.stdout).result?.terminals ?? []) {
+        if (typeof t?.handle === "string" && typeof t?.title === "string" && t.title.startsWith(titlePrefix)) {
+          orca(["terminal", "close", "--terminal", t.handle]);
+        }
+      }
+    } catch {
+      return;
+    }
+  },
   closeTabs(path) {
     const r = spawnSync("orca", ["tab", "list", "--worktree", `path:${path}`, "--json"], { encoding: "utf8" });
     try {
@@ -145,5 +195,6 @@ export const noopSpace: SpacePort = {
   launchAgentResult: () => ({ ok: false, error: "Orca недоступна" }),
   hideRepo: () => true,
   closeTerminals: () => {},
+  closeTerminalsByTitle: () => {},
   closeTabs: () => {},
 };

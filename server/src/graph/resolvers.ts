@@ -18,6 +18,8 @@ import { queryGlobalStagesResolver } from "./stage/query-global-stages/query-glo
 import { mutationStageSetResolver } from "./stage/mutation-stage-set/mutation-stage-set.resolver.ts";
 import { mutationStageApproveResolver } from "./stage/mutation-stage-approve/mutation-stage-approve.resolver.ts";
 import { queryConfigResolver } from "./config/query-config/query-config.resolver.ts";
+import { queryConfigAccessResolver } from "./config/query-config-access/query-config-access.resolver.ts";
+import { mutationConfigSaveAccessResolver } from "./config/mutation-config-save-access/mutation-config-save-access.resolver.ts";
 import { queryBranchesResolver } from "./config/query-branches/query-branches.resolver.ts";
 import { queryIntakeResolver } from "./intake/query-intake/query-intake.resolver.ts";
 import { queryJobResolver } from "./job/query-job/query-job.resolver.ts";
@@ -50,6 +52,8 @@ const operations: Array<{ Query?: Record<string, unknown>; Mutation?: Record<str
   mutationStageSetResolver,
   mutationStageApproveResolver,
   queryConfigResolver,
+  queryConfigAccessResolver,
+  mutationConfigSaveAccessResolver,
   queryBranchesResolver,
   queryIntakeResolver,
   queryJobResolver,

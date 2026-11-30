@@ -1,7 +1,6 @@
 "use client";
 
 import { useQuery } from "@apollo/client";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
@@ -88,7 +87,6 @@ const BoardPage: FC = () => {
   return (
     <>
       <header>
-        <h1>борда</h1>
         <span className="sub">YouTrack · Realt</span>
         <button className="primary" onClick={() => setCreateYtOpen(true)}>
           ＋ задача в YouTrack
@@ -101,9 +99,6 @@ const BoardPage: FC = () => {
           onSprintChange={setSprintChoice}
           onSearch={setApplied}
         />
-        <Link className="nav-link" href="/">
-          ← задачи
-        </Link>
       </header>
       <main className="board-main">
         {sprintsError ? <div className="msg err">{sprintsError}</div> : null}

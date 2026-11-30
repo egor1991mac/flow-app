@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Task } from "./types.ts";
+import type { Config, Task } from "./types.ts";
 
 export function repoWebUrl(remote: string | null): string | null {
   if (!remote) return null;
@@ -11,14 +11,19 @@ export function repoWebUrl(remote: string | null): string | null {
 
 export function writeSpec(ws: string, task: Task, refresh = false): void {
   const file = path.join(ws, "TASK.md");
-  const desc = task.description ?? "";
-  if (!desc.replace(/\s/g, "")) return;
+  const desc = (task.description ?? "").trim();
   if (fs.existsSync(file) && !refresh) return;
-  const body = `# ${task.titleRu}\n\n> Задача: https://youtrack.realt.by/issue/${task.id}\n> Ветка: \`${task.branch}\`\n\n${desc}\n`;
+  const header = `# ${task.titleRu}\n\n> Задача: https://youtrack.realt.by/issue/${task.id}\n> Ветка: \`${task.branch}\`\n\n`;
+  const body = header + (desc ? `${desc}\n` : "Описание не заполнено.\n");
   fs.writeFileSync(file, body);
 }
 
-export function writeAgents(ws: string, task: Task, feature: Task | null): void {
+export function writeAgents(
+  ws: string,
+  task: Task,
+  feature: Task | null,
+  opts: { repoDir?: (repo: string) => string; repos?: Config["repos"]; access?: Config["access"] } = {}
+): void {
   const file = path.join(ws, "AGENTS.md");
   const endpoints = Object.entries(task.endpoints);
   const lines: string[] = [];
@@ -35,11 +40,33 @@ export function writeAgents(ws: string, task: Task, feature: Task | null): void 
     else lines.push(`- \`${feature.id}\`, ветка \`${feature.branch}\`, папка \`${feature.workspacePath}\``);
     lines.push("");
   }
-  lines.push("## Репозитории", "", "| Репозиторий | Ветка | Путь |", "|---|---|---|");
-  for (const r of task.repos) lines.push(`| ${r} | \`${task.branch}\` | \`${ws}/${r}\` |`);
+  const role = (repo: string) => {
+    const cfg = opts.repos?.[repo];
+    if (!cfg) return "—";
+    if (cfg.kind === "api") return "API";
+    return cfg.pair ? `UI (пара: ${cfg.pair})` : "UI";
+  };
+  const access = (opts.access ?? []).filter((a) => a.repos.some((r) => task.repos.includes(r)));
+  const logins = (repo: string) =>
+    access.filter((a) => a.repos.includes(repo)).map((a) => a.login).join(", ") || "—";
+  lines.push("## Репозитории", "", "| Репозиторий | Роль | Ветка | Путь | Правила | Доступы |", "|---|---|---|---|---|---|");
+  for (const r of task.repos) {
+    const dir = opts.repoDir ? opts.repoDir(r) : `${ws}/${r}`;
+    lines.push(`| ${r} | ${role(r)} | \`${task.branch}\` | \`${dir}\` | \`${r}/AGENTS.md\` | ${logins(r)} |`);
+  }
   lines.push("", "## Адреса", "");
-  if (endpoints.length === 0) lines.push(`Стек ещё не поднимался: \`flow up ${task.id}\`.`);
+  if (endpoints.length === 0) {
+    lines.push(
+      task.mode === "simple"
+        ? "Серверы — в терминалах Orca: `make dev` в каталоге репозитория."
+        : `Стек ещё не поднимался: \`flow up ${task.id}\`.`
+    );
+  }
   else for (const [r, u] of endpoints) lines.push(`- ${r}: ${u}`);
+  if (access.length > 0) {
+    lines.push("", "## Доступы", "", "| Роль | Логин | Пароль |", "|---|---|---|");
+    for (const a of access) lines.push(`| ${a.role} | \`${a.login}\` | \`${a.password}\` |`);
+  }
   lines.push("", "## ТЗ", "", "Полное ТЗ задачи: `./TASK.md`.", "");
   lines.push("<!-- orca-flow:end -->");
   const block = lines.join("\n");

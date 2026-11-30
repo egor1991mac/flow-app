@@ -1,0 +1,3 @@
+extend type Mutation {
+  saveAccess(taskId: String, entries: [AccessEntryInput!]!): InvokeResult!
+}

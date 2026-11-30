@@ -80,7 +80,10 @@ export const CreateModal: FC<CreateModalProps> = ({
   const [locked, setLocked] = useState(false);
   const [msg, setMsg] = useState("");
 
-  const { data: configData } = useQuery<{ config: AppConfig }>(QUERY_CONFIG, { skip: !open });
+  const { data: configData } = useQuery<{ config: AppConfig }>(QUERY_CONFIG, {
+    skip: !open,
+    fetchPolicy: "cache-and-network",
+  });
   const { data: editData } = useQuery<{ task: Task | null }>(QUERY_TASK, {
     skip: !open || !editId,
     variables: { id: editId ?? "" },
@@ -455,7 +458,7 @@ export const CreateModal: FC<CreateModalProps> = ({
               setMode(m);
               setMsg(
                 m === "switch"
-                  ? "создастся ветка задачи от основы и переключится основной клон — без worktree, окружения и Docker"
+                  ? "создастся ветка задачи от основы и переключится основной клон — без worktree и Docker; серверы поднимутся в терминалах Orca (make dev)"
                   : ""
               );
             }}

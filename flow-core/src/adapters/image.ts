@@ -13,8 +13,28 @@ function sharp(args: string[]): number {
 }
 
 export const imageAdapter: ImagePort = {
-  convert(input, output, quality = 80) {
-    return sharp(["-i", input, "-o", output, "-f", "webp", "-q", String(quality)]) === 0;
+  convert(input, output, options = {}) {
+    const { quality = 80, width = 0, height = 0, fit = "inside", effort = 4 } = options;
+    const args = [
+      "-i",
+      input,
+      "-o",
+      output,
+      "-f",
+      "webp",
+      "-q",
+      String(quality),
+      "--effort",
+      String(effort),
+    ];
+    if (width > 0) {
+      args.push("resize", String(width));
+      if (height > 0) {
+        args.push(String(height));
+      }
+      args.push("--fit", fit);
+    }
+    return sharp(args) === 0;
   },
   get lastError() {
     return lastImageError;

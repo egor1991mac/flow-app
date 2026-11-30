@@ -103,6 +103,13 @@ export interface AppConfig {
   [key: string]: unknown;
 }
 
+export interface AccessEntry {
+  repos: string[];
+  role: string;
+  login: string;
+  password: string;
+}
+
 export interface InvokeResult {
   ok: boolean;
   output: string[];

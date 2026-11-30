@@ -177,8 +177,8 @@ function cmdNew(deps: CliDeps, argv: string[]): void {
   }
   const task = registry.tasks[plan.id]!;
   writeSpec(ws, task);
-  writeAgents(ws, task, feature);
-  deps.space.registerFolder(ws);
+  writeAgents(ws, task, feature, { repos: config.repos, access: config.access });
+  linkSpace(deps, config, task, feature);
   const passedStages = deps.space.available() ? [1, 2, 3, 4, 5] : [1, 2, 3, 5];
   recordStages(deps, plan.id, passedStages, "авто: выполнено pipeline (задача, база, копии, ТЗ)");
   deps.out(`created ${plan.id} (${type})`);
@@ -186,6 +186,7 @@ function cmdNew(deps: CliDeps, argv: string[]): void {
 }
 
 function shareRepoEnv(ws: string, repo: string, config: Config, deps: CliDeps): void {
+  if (config.repos[repo]?.env === false) return;
   const target = repo === "www" ? path.join(ws, "www/apps/main/.env") : path.join(ws, repo, ".env");
   if (fs.existsSync(target)) return;
   const source = repo === "www" ? path.join(config.mainRoot, "www/apps/main/.env") : path.join(config.mainRoot, repo, ".env");
@@ -256,6 +257,86 @@ function agentPrompt(deps: CliDeps, task: Task, feature: Task | null, repo?: str
   return lines.join("\n");
 }
 
+function taskBase(config: Config, task: Task, repo: string): string {
+  return (task.bases?.[repo] ?? config.repos[repo]?.baseBranch ?? "stage").replace(/^origin\//, "");
+}
+
+function ensureWorktree(deps: CliDeps, config: Config, task: Task, repo: string): void {
+  const dir = path.join(task.workspacePath, repo);
+  if (fs.existsSync(dir)) {
+    deps.out(`${repo}: worktree already exists`);
+    return;
+  }
+  const donor = path.join(config.donorsRoot, `${repo}.git`);
+  const main = path.join(config.mainRoot, repo);
+  if (
+    !deps.git.revParseVerify(donor, `refs/heads/${task.branch}`) &&
+    deps.git.revParseVerify(main, `refs/heads/${task.branch}`) &&
+    !deps.git.fetchFrom(donor, main, task.branch)
+  ) {
+    die(deps, `${repo}: cannot copy ${task.branch} into the donor`);
+  }
+  const exists = deps.git.revParseVerify(donor, `refs/heads/${task.branch}`);
+  const base = taskBase(config, task, repo);
+  const start = exists ? task.branch : deps.git.revParseVerify(donor, `origin/${base}`) ? `origin/${base}` : base;
+  if (!deps.git.worktreeAdd(donor, task.branch, dir, start, !exists)) {
+    die(deps, `${repo}: cannot create worktree ${dir}: ${deps.git.lastError ?? "unknown error"}`);
+  }
+  if (!exists) task.bases = { ...(task.bases ?? {}), [repo]: start };
+  deps.out(`${repo}: worktree ${dir} on ${task.branch} (from ${start})`);
+}
+
+function ensureTaskWorktrees(deps: CliDeps, config: Config, registry: Registry, task: Task): void {
+  const missing = task.repos.filter((r) => !fs.existsSync(path.join(task.workspacePath, r)));
+  if (missing.length === 0) return;
+  lock(deps.metaDir);
+  try {
+    for (const repo of missing) {
+      const main = path.join(config.mainRoot, repo);
+      if (fs.existsSync(main) && deps.git.currentBranch(main) === task.branch) {
+        if (deps.git.statusPorcelain(main).length > 0) {
+          die(deps, `${repo}: main clone has uncommitted changes, commit or stash first: ${main}`);
+        }
+        const base = taskBase(config, task, repo);
+        if (!deps.git.checkout(main, base)) {
+          die(deps, `${repo}: cannot return the main clone to ${base}: ${deps.git.lastError ?? "unknown error"}`);
+        }
+      }
+      ensureWorktree(deps, config, task, repo);
+    }
+    task.mode = "worktree";
+    task.activeRepos = task.repos;
+    writeJsonAtomic(path.join(deps.metaDir, "state.json"), registry);
+  } finally {
+    unlock(deps.metaDir);
+  }
+  deps.out(`${task.id}: worktree-копии созданы, режим worktree`);
+}
+
+function linkSpace(deps: CliDeps, config: Config, task: Task, feature: Task | null): void {
+  if (!deps.space.available()) return;
+  const home = path.dirname(config.workspacesRoot);
+  const ws = task.workspacePath;
+  const parent = feature && !task.parentExternal && fs.existsSync(feature.workspacePath) ? feature.workspacePath : home;
+  const comment = (id: string) => `${id} · https://youtrack.realt.by/issue/${id}`;
+  deps.space.registerFolder(home);
+  if (parent !== home && feature) {
+    if (!deps.space.registerFolder(parent) || !deps.space.setWorktree(parent, home, feature.branch, comment(feature.id))) {
+      die(deps, `orca: cannot link the feature folder ${parent}`);
+    }
+  }
+  if (!deps.space.registerFolder(ws) || !deps.space.setWorktree(ws, parent, task.branch, comment(task.id))) {
+    die(deps, `orca: cannot link the task folder ${ws}`);
+  }
+  for (const repo of task.repos) {
+    const dir = repoPath(config, ws, repo);
+    if (!dir) continue;
+    if (!deps.space.registerWorktree(dir) || !deps.space.setWorktree(dir, ws, repo, comment(task.id))) {
+      deps.err(`orca: cannot nest ${repo} under ${ws}`);
+    }
+  }
+}
+
 function cmdAgent(deps: CliDeps, argv: string[]): void {
   const { pos, flags } = parseFlags(argv);
   const id = pos[0];
@@ -265,9 +346,12 @@ function cmdAgent(deps: CliDeps, argv: string[]): void {
   if (!task) die(deps, `task not found: ${id}`);
   const ws = task.workspacePath;
   if (!fs.existsSync(ws)) die(deps, `workspace is missing: ${ws}`);
+  const config = readConfig(deps.metaDir);
   const feature = task.parentId ? registry.tasks[task.parentId] ?? null : null;
-  writeAgents(ws, task, feature);
-  const dirs = agentWorkdirs(task, readConfig(deps.metaDir));
+  writeAgents(ws, task, feature, { repoDir: (r) => repoPath(config, ws, r) ?? path.join(ws, r), repos: config.repos, access: config.access });
+  if (task.mode !== "simple") ensureTaskWorktrees(deps, config, registry, task);
+  linkSpace(deps, config, task, feature);
+  const dirs = agentWorkdirs(task, config);
   const failed: string[] = [];
   let launched = 0;
   for (const { repo, dir } of dirs) {
@@ -297,6 +381,9 @@ function cmdUp(deps: CliDeps, argv: string[]): void {
   const task = registry.tasks[id];
   if (!task) die(deps, `task not found: ${id}`);
   if (task.status !== "active") die(deps, `${id} is not active: ${task.status}`);
+  if (task.mode === "simple") {
+    die(deps, `${id}: режим «просто ветка» — серверы поднимаются терминалами Orca (make dev), Docker не используется`);
+  }
   const ws = task.workspacePath;
   if (!fs.existsSync(ws)) die(deps, `workspace is missing: ${ws}`);
   const file = path.join(ws, "docker-compose.yml");
@@ -317,7 +404,7 @@ function cmdUp(deps: CliDeps, argv: string[]): void {
   fs.writeFileSync(file, renderCompose(tpl, task.repos));
   applyBffPatch(ws, config, deps);
   const feature = task.parentId ? registry.tasks[task.parentId] ?? null : null;
-  writeAgents(ws, task, feature);
+  writeAgents(ws, task, feature, { repos: config.repos, access: config.access });
   if (deps.startStack) {
     const sfile = stagesPath(ws);
     let sdata = readStages(sfile) ?? initStages("task", id);
@@ -489,13 +576,18 @@ function cmdFinish(deps: CliDeps, argv: string[]): void {
     return;
   }
   const feature = task.parentId ? registry.tasks[task.parentId] ?? null : null;
+  const simple = task.mode === "simple";
+  const repoDir = (repo: string) => repoPath(config, task.workspacePath, repo);
   const dirty = task.repos.some((r) => {
-    const p = path.join(task.workspacePath, r);
-    return fs.existsSync(p) && deps.git.statusPorcelain(p).length > 0;
+    const p = repoDir(r);
+    return !!p && deps.git.statusPorcelain(p).length > 0;
   });
-  const unmerged = task.type !== "story" && feature
-    ? task.repos.filter((r) => !deps.git.isAncestor(path.join(task.workspacePath, r), task.branch, feature.branch))
-    : [];
+  const unmerged = simple || task.type === "story" || !feature
+    ? []
+    : task.repos.filter((r) => {
+        const p = repoDir(r);
+        return !!p && !deps.git.isAncestor(p, task.branch, feature.branch);
+      });
   const activeChildren = Object.values(registry.tasks).filter((t) => t.parentId === id && t.status !== "closed").map((t) => t.id);
   const gates = finishGates({ task, hasFeature: !!feature, dirty, unmerged, unpushed: [], activeChildren });
   for (const g of gates) deps.out(`gate ${g.point}: ${g.question}`);
@@ -504,15 +596,26 @@ function cmdFinish(deps: CliDeps, argv: string[]): void {
     deps.out("dry run: nothing changed");
     return;
   }
-  deps.docker.composeDown(task.dockerProject, path.join(task.workspacePath, "docker-compose.yml"), true);
-  deps.space.closeTerminals(task.workspacePath);
-  deps.space.hideRepo(task.workspacePath);
-  for (const repo of task.repos) {
-    const p = path.join(task.workspacePath, repo);
-    if (fs.existsSync(p)) deps.git.worktreeRemove(path.join(config.donorsRoot, `${repo}.git`), p, true);
+  if (simple) {
+    for (const repo of task.repos) {
+      const dir = repoDir(repo);
+      if (!dir) continue;
+      deps.space.closeTerminalsByTitle(dir, `flow:${id}`);
+      deps.space.setWorktree(dir, null, repo, "");
+    }
+  } else {
+    deps.docker.composeDown(task.dockerProject, path.join(task.workspacePath, "docker-compose.yml"), true);
+    deps.space.closeTerminals(task.workspacePath);
+    for (const repo of task.repos) {
+      const p = path.join(task.workspacePath, repo);
+      if (fs.existsSync(p)) deps.git.worktreeRemove(path.join(config.donorsRoot, `${repo}.git`), p, true);
+    }
   }
+  deps.space.hideRepo(task.workspacePath);
   const flowDir = path.join(task.workspacePath, ".flow");
-  recordStages(deps, id, [10], "авто: стек погашен, копии удалены, слот освобождён");
+  recordStages(deps, id, [10], simple
+    ? "авто: запись снята, ветка осталась в основном клоне"
+    : "авто: стек погашен, копии удалены, слот освобождён");
   if (fs.existsSync(flowDir)) {
     const archive = path.join(deps.metaDir, "archive", id);
     fs.mkdirSync(archive, { recursive: true });
@@ -614,6 +717,9 @@ function cmdSwitch(deps: CliDeps, argv: string[]): void {
   if (!branch) die(deps, "usage: flow switch <branch> --from <base> --repos <list>");
   const base = normalizeRef((flags.from as string) ?? "stage");
   const config = readConfig(deps.metaDir);
+  const id = (flags.id as string) || null;
+  const registry = readRegistry(deps.metaDir);
+  if (id && registry.tasks[id] && registry.tasks[id]!.status !== "closed") die(deps, `${id} already exists`);
   const repos = resolveRepos((flags.repos as string) ?? "", config, false);
   if (repos.length === 0) die(deps, "no repositories selected");
   const bases: Record<string, string> = {};
@@ -640,9 +746,7 @@ function cmdSwitch(deps: CliDeps, argv: string[]): void {
     bases[repo] = effBase;
   }
 
-  const id = (flags.id as string) || null;
   if (!id) return;
-  const registry = readRegistry(deps.metaDir);
   const type = ((flags.type as string) || "task") as TaskType;
   const parentId = (flags.parent as string) || null;
   const summary = (flags.summary as string) || id;
@@ -656,10 +760,28 @@ function cmdSwitch(deps: CliDeps, argv: string[]): void {
     status: "active", mode: "simple", bases,
     createdAt: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"), children: [],
   };
-  registry.tasks[id] = task;
-  writeJsonAtomic(path.join(deps.metaDir, "state.json"), registry);
+  lock(deps.metaDir);
+  try {
+    registry.tasks[id] = task;
+    writeJsonAtomic(path.join(deps.metaDir, "state.json"), registry);
+  } finally {
+    unlock(deps.metaDir);
+  }
   writeStages(stagesPath(ws), initStages("task", id));
   recordStages(deps, id, [1, 2], "авто: задача создана, ветка отведена и проект переключён (без worktree)");
+  const feature = parentId ? registry.tasks[parentId] ?? null : null;
+  const dirOf = (repo: string) => repoPath(config, ws, repo) ?? path.join(ws, repo);
+  writeSpec(ws, task);
+  writeAgents(ws, task, feature, { repoDir: dirOf, repos: config.repos, access: config.access });
+  linkSpace(deps, config, task, feature);
+  if (deps.space.available()) {
+    for (const repo of repos) {
+      const dir = dirOf(repo);
+      const makefile = path.join(dir, "Makefile");
+      if (!fs.existsSync(makefile) || !/^dev:/m.test(fs.readFileSync(makefile, "utf8"))) continue;
+      if (!deps.space.createTerminal(dir, `flow:${id} ${repo}`, "make dev")) deps.err(`orca: cannot create the terminal for ${repo}`);
+    }
+  }
   deps.out(`${id}: registered (simple mode, no worktree, no docker)`);
 }
 
@@ -688,8 +810,6 @@ function cmdEdit(deps: CliDeps, argv: string[]): void {
   const mainDir = (repo: string) => path.join(config.mainRoot, repo);
   const donorDir = (repo: string) => path.join(config.donorsRoot, `${repo}.git`);
   const wsDir = (repo: string) => path.join(ws, repo);
-  const baseOf = (repo: string) =>
-    (task.bases?.[repo] ?? config.repos[repo]?.baseBranch ?? "stage").replace(/^origin\//, "");
 
   const removeWorktree = (repo: string) => {
     const dir = wsDir(repo);
@@ -698,30 +818,6 @@ function cmdEdit(deps: CliDeps, argv: string[]): void {
       die(deps, `${repo}: cannot remove worktree ${dir}: ${deps.git.lastError ?? "unknown error"}`);
     }
     deps.out(`${repo}: worktree removed`);
-  };
-
-  const ensureWorktree = (repo: string) => {
-    const dir = wsDir(repo);
-    if (fs.existsSync(dir)) {
-      deps.out(`${repo}: worktree already exists`);
-      return;
-    }
-    const donor = donorDir(repo);
-    if (
-      !deps.git.revParseVerify(donor, `refs/heads/${task.branch}`) &&
-      deps.git.revParseVerify(mainDir(repo), `refs/heads/${task.branch}`) &&
-      !deps.git.fetchFrom(donor, mainDir(repo), task.branch)
-    ) {
-      die(deps, `${repo}: cannot copy ${task.branch} into the donor`);
-    }
-    const exists = deps.git.revParseVerify(donor, `refs/heads/${task.branch}`);
-    const base = baseOf(repo);
-    const start = exists ? task.branch : deps.git.revParseVerify(donor, `origin/${base}`) ? `origin/${base}` : base;
-    if (!deps.git.worktreeAdd(donor, task.branch, dir, start, !exists)) {
-      die(deps, `${repo}: cannot create worktree ${dir}: ${deps.git.lastError ?? "unknown error"}`);
-    }
-    if (!exists) task.bases = { ...(task.bases ?? {}), [repo]: start };
-    deps.out(`${repo}: worktree ${dir} on ${task.branch} (from ${start})`);
   };
 
   const requireCleanMain = (repo: string) => {
@@ -733,8 +829,8 @@ function cmdEdit(deps: CliDeps, argv: string[]): void {
 
   const mainToBase = (repo: string) => {
     requireCleanMain(repo);
-    if (!deps.git.checkout(mainDir(repo), baseOf(repo))) {
-      die(deps, `${repo}: cannot return the main clone to ${baseOf(repo)}: ${deps.git.lastError ?? "unknown error"}`);
+    if (!deps.git.checkout(mainDir(repo), taskBase(config, task, repo))) {
+      die(deps, `${repo}: cannot return the main clone to ${taskBase(config, task, repo)}: ${deps.git.lastError ?? "unknown error"}`);
     }
   };
 
@@ -743,7 +839,7 @@ function cmdEdit(deps: CliDeps, argv: string[]): void {
     if (!deps.git.revParseVerify(mainDir(repo), `refs/heads/${task.branch}`)) {
       deps.git.fetchFrom(mainDir(repo), donorDir(repo), task.branch);
     }
-    if (!deps.git.checkoutNew(mainDir(repo), task.branch, baseOf(repo))) {
+    if (!deps.git.checkoutNew(mainDir(repo), task.branch, taskBase(config, task, repo))) {
       die(deps, `${repo}: cannot switch the main clone to ${task.branch}: ${deps.git.lastError ?? "unknown error"}`);
     }
   };
@@ -779,10 +875,10 @@ function cmdEdit(deps: CliDeps, argv: string[]): void {
       }
     } else if (wasWorktree && mode === "worktree") {
       for (const repo of removed) removeWorktree(repo);
-      for (const repo of added) ensureWorktree(repo);
+      for (const repo of added) ensureWorktree(deps, config, task, repo);
     } else if (mode === "worktree") {
       for (const repo of task.repos) mainToBase(repo);
-      for (const repo of repos) ensureWorktree(repo);
+      for (const repo of repos) ensureWorktree(deps, config, task, repo);
     } else {
       for (const repo of removed) mainToBase(repo);
       for (const repo of added) mainToTask(repo);
@@ -878,7 +974,7 @@ const USAGE = `usage: flow <command> [options]
   commit <id> [--subject text] [--type fix] [--repo name]   commit changes in every repo of the task
   mr <id> [--repo name]   push the task branch and open a GitLab MR
   intake <id|url> --type story|task|bug   issue -> JSON
-  switch <branch> --repos <list>          переключить основной клон на ветку (без окружения)
+  switch <branch> --repos <list>          ветка в основном клоне + пространство Orca + терминалы
   edit <id> [--summary s] [--description d] [--mode worktree|simple] [--repos list]   правка задачи
   state list|show <id>   registry
   merge <id> [--yes]     merge a task branch into its feature

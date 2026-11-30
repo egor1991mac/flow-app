@@ -1,12 +1,10 @@
 "use client";
 
 import { useMutation, useQuery } from "@apollo/client";
-import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { CreateModal } from "@/components/create-modal/create-modal";
 import { Detail } from "@/components/detail/detail";
-import { ImageBatch } from "@/components/image-batch/image-batch";
 import { MemorySearch } from "@/components/memory-search/memory-search";
 import { Tree } from "@/components/tree/tree";
 import { MUTATION_START_TASK, QUERY_TASKS } from "@/lib/graphql/documents";
@@ -75,24 +73,18 @@ const Page: FC = () => {
   return (
     <>
       <header>
-        <h1>flow</h1>
-        <span className="sub">задачи · этапы · память</span>
         <MemorySearch
           onSelect={(id) => {
             setSelected(id);
             setVersion((v) => v + 1);
           }}
         />
-        <ImageBatch />
         <button className="refresh" onClick={() => void refresh()}>
           обновить
         </button>
         <button className="primary" onClick={() => setModalOpen(true)}>
           + задача
         </button>
-        <Link className="nav-link" href="/board">
-          борда
-        </Link>
       </header>
       <main>
         <aside>

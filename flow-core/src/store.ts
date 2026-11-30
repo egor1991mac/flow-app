@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Registry, Config, StagesFile, Scope, Stage, Decision, JournalEvent } from "./types.ts";
+import type { Registry, Config, AccessEntry, StagesFile, Scope, Stage, Decision, JournalEvent } from "./types.ts";
 import { APPROVAL_PHRASE, STAGE_STATUSES } from "./types.ts";
 
 export function nowIso(): string {
@@ -43,6 +43,11 @@ export function readRegistry(metaDir: string): Registry {
 
 export function readConfig(metaDir: string): Config {
   return readJson<Config>(path.join(metaDir, "config.json"));
+}
+
+export function writeAccess(metaDir: string, access: AccessEntry[]): void {
+  const config = readConfig(metaDir);
+  writeJsonAtomic(path.join(metaDir, "config.json"), { ...config, access });
 }
 
 export function stagesPath(ws: string): string {

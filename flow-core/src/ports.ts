@@ -18,6 +18,7 @@ export interface GitPort {
   commit(path: string, message: string): boolean;
   checkout(path: string, ref: string): boolean;
   checkoutNew(path: string, branch: string, base: string): boolean;
+  currentBranch(path: string): string | null;
   fetchFrom(path: string, source: string, ref: string): boolean;
   branchCreatedFrom(path: string, branch: string): string | null;
   readonly lastError?: string;
@@ -102,6 +103,11 @@ export interface YtCreateIssueResult {
   warnings: string[];
 }
 
+export interface YtUpdateResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface YouTrackPort {
   issueView(id: string): unknown;
   issueParents(id: string): string[];
@@ -110,6 +116,7 @@ export interface YouTrackPort {
   sprints(boardId: string): YtSprintsResult;
   users?(query: string, limit: number): YtUsersResult;
   createIssue?(input: YtCreateIssueInput): YtCreateIssueResult;
+  updateIssueDescription?(id: string, description: string): YtUpdateResult;
 }
 
 export interface HostsPort {
@@ -119,15 +126,23 @@ export interface HostsPort {
   certSan(cert: string): string;
 }
 
+export interface ImageConvertOptions {
+  quality?: number;
+  width?: number;
+  height?: number;
+  fit?: string;
+  effort?: number;
+}
+
 export interface ImagePort {
-  convert(input: string, output: string, quality?: number): boolean;
+  convert(input: string, output: string, options?: ImageConvertOptions): boolean;
   readonly lastError?: string;
 }
 
 export interface SpacePort {
   available(): boolean;
   registerFolder(path: string): boolean;
-  registerWorktree(path: string, projectId: string): boolean;
+  registerWorktree(path: string): boolean;
   setWorktree(path: string, parent: string | null, display: string, comment: string): boolean;
   createTerminal(path: string, title: string, command: string): boolean;
   createTab(path: string, url: string): boolean;
@@ -136,6 +151,7 @@ export interface SpacePort {
   listAgents?(path: string): Array<{ title: string; state: string }>;
   hideRepo(path: string): boolean;
   closeTerminals(path: string): void;
+  closeTerminalsByTitle(path: string, titlePrefix: string): void;
   closeTabs(path: string): void;
 }
 

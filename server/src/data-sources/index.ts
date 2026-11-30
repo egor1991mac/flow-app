@@ -16,6 +16,8 @@ import {
   ytCreateIssue,
   ytGrill,
   launchGrill,
+  getAccess,
+  saveAccess,
   readConfig,
   readRegistry,
   readStages,
@@ -30,6 +32,7 @@ import type {
   EditTaskInput,
   IntakeResult,
   InvokeResult,
+  SaveAccessInput,
   Job,
   SwitchTaskInput,
   YtBoardResult,
@@ -44,6 +47,7 @@ import { indexedCount, searchMemory } from "./vector-api.ts";
 import { taskGit } from "./task-git.ts";
 import type { RepoGitRow } from "./task-git.ts";
 import type { SearchHit } from "./vector-api.ts";
+import type { AccessEntry } from "../../../flow-core/src/types.ts";
 
 export interface FlowApi {
   home: string;
@@ -56,6 +60,8 @@ export interface FlowApi {
   getTaskGit(taskId: string): RepoGitRow[];
   getGlobalStages(): unknown;
   getConfig(): unknown;
+  getAccess(): AccessEntry[];
+  saveAccess(input: SaveAccessInput): InvokeResult;
   getBranchNames(parentId?: string | null, part?: string | null): string[];
   getJob(id: string): Job | null;
   search(q: string): { ok: boolean; indexed: number; results: SearchHit[] };
@@ -120,6 +126,14 @@ export const getDataSources = (): FlowApi => ({
 
   getConfig() {
     return readConfig(META);
+  },
+
+  getAccess() {
+    return getAccess();
+  },
+
+  saveAccess(input) {
+    return saveAccess(input);
   },
 
   getBranchNames(parentId?: string | null, part?: string | null) {

@@ -4,12 +4,82 @@ import { useEffect, useRef, useState } from "react";
 
 import type { ChangeEvent, FC } from "react";
 
-const PRESETS = [
-  { label: "Максимум 90", quality: 90 },
-  { label: "Веб 80", quality: 80 },
-  { label: "Лёгкий 65", quality: 65 },
-  { label: "Миниатюра 45", quality: 45 },
+const FIT_OPTIONS = ["inside", "cover", "contain", "fill", "outside"] as const;
+
+type Fit = (typeof FIT_OPTIONS)[number];
+
+interface Preset {
+  id: string;
+  label: string;
+  quality: number;
+  width: number | null;
+  height: number | null;
+  fit: Fit;
+  effort: number;
+}
+
+interface PresetDraft {
+  label: string;
+  quality: string;
+  width: string;
+  height: string;
+  fit: Fit;
+  effort: string;
+}
+
+const DEFAULT_PRESET_ID = "web";
+
+const DEFAULT_PRESETS: Preset[] = [
+  { id: "max", label: "Максимум 90", quality: 90, width: null, height: null, fit: "inside", effort: 4 },
+  { id: DEFAULT_PRESET_ID, label: "Веб 80", quality: 80, width: null, height: null, fit: "inside", effort: 4 },
+  { id: "light", label: "Лёгкий 65", quality: 65, width: null, height: null, fit: "inside", effort: 4 },
+  { id: "thumb", label: "Миниатюра 45", quality: 45, width: null, height: null, fit: "inside", effort: 4 },
 ];
+
+const PRESETS_KEY = "flow.images.presets";
+
+const isPreset = (value: unknown): value is Preset => {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.id === "string" &&
+    typeof item.label === "string" &&
+    typeof item.quality === "number" &&
+    typeof item.effort === "number" &&
+    (item.width === null || typeof item.width === "number") &&
+    (item.height === null || typeof item.height === "number") &&
+    FIT_OPTIONS.some((fit) => fit === item.fit)
+  );
+};
+
+const readCustomPresets = (): Preset[] => {
+  try {
+    const raw = localStorage.getItem(PRESETS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter(isPreset) : [];
+  } catch {
+    return [];
+  }
+};
+
+const draftFrom = (preset: Preset): PresetDraft => ({
+  label: preset.label,
+  quality: String(preset.quality),
+  width: preset.width ? String(preset.width) : "",
+  height: preset.height ? String(preset.height) : "",
+  fit: preset.fit,
+  effort: String(preset.effort),
+});
+
+const int = (value: string, min: number, max: number, fallback: number) => {
+  const parsed = Math.round(Number(value));
+  if (!value.trim() || !Number.isFinite(parsed)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, parsed));
+};
 
 interface ConvertedFile {
   id: string;
@@ -26,7 +96,12 @@ const kb = (bytes: number) => `${Math.round(bytes / 1024)} КБ`;
 export const ImageBatch: FC = () => {
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
-  const [quality, setQuality] = useState(80);
+  const [customPresets, setCustomPresets] = useState<Preset[]>([]);
+  const [presetId, setPresetId] = useState(DEFAULT_PRESET_ID);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<PresetDraft>(() =>
+    draftFrom(DEFAULT_PRESETS.find((preset) => preset.id === DEFAULT_PRESET_ID) ?? DEFAULT_PRESETS[0])
+  );
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<ConvertedFile[]>([]);
   const [saving, setSaving] = useState(false);
@@ -34,6 +109,13 @@ export const ImageBatch: FC = () => {
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const urlsRef = useRef<string[]>([]);
+
+  const presets = [...DEFAULT_PRESETS, ...customPresets];
+  const selected = presets.find((preset) => preset.id === presetId) ?? DEFAULT_PRESETS[0];
+
+  useEffect(() => {
+    setCustomPresets(readCustomPresets());
+  }, []);
 
   useEffect(() => {
     const urls = files.map((file) => URL.createObjectURL(file));
@@ -56,18 +138,29 @@ export const ImageBatch: FC = () => {
     event.target.value = "";
   };
 
-  const convert = async (preset = quality) => {
+  const convert = async (preset = selected) => {
     if (busy) {
       return;
     }
     setBusy(true);
     setNote("");
+    const query = new URLSearchParams({
+      quality: String(preset.quality),
+      effort: String(preset.effort),
+      fit: preset.fit,
+    });
+    if (preset.width) {
+      query.set("width", String(preset.width));
+      if (preset.height) {
+        query.set("height", String(preset.height));
+      }
+    }
     const next: ConvertedFile[] = [];
     const created: string[] = [];
     for (const file of files) {
       const beforeUrl = URL.createObjectURL(file);
       created.push(beforeUrl);
-      const response = await fetch(`/api/convert?quality=${preset}`, {
+      const response = await fetch(`/api/convert?${query.toString()}`, {
         method: "POST",
         headers: { "content-type": file.type || "application/octet-stream" },
         body: file,
@@ -134,6 +227,7 @@ export const ImageBatch: FC = () => {
     setFiles([]);
     setResults([]);
     setNote("");
+    setEditing(false);
     urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
     urlsRef.current = [];
   };
@@ -152,11 +246,60 @@ export const ImageBatch: FC = () => {
     setResults((prev) => prev.filter((result) => result.id !== id));
   };
 
+  const storePresets = (next: Preset[]) => {
+    setCustomPresets(next);
+    try {
+      localStorage.setItem(PRESETS_KEY, JSON.stringify(next));
+    } catch {
+      setNote("не удалось сохранить пресеты в браузере");
+    }
+  };
+
+  const toggleEditor = () => {
+    if (!editing) {
+      setDraft(draftFrom(selected));
+    }
+    setEditing((value) => !value);
+  };
+
+  const createPreset = () => {
+    const preset: Preset = {
+      id: crypto.randomUUID(),
+      label: draft.label.trim() || `Пресет ${DEFAULT_PRESETS.length + customPresets.length + 1}`,
+      quality: int(draft.quality, 1, 100, 80),
+      width: draft.width.trim() ? int(draft.width, 1, 20000, 0) || null : null,
+      height:
+        draft.width.trim() && draft.height.trim()
+          ? int(draft.height, 1, 20000, 0) || null
+          : null,
+      fit: draft.fit,
+      effort: int(draft.effort, 0, 6, 4),
+    };
+    storePresets([...customPresets, preset]);
+    setPresetId(preset.id);
+    setEditing(false);
+    if (results.length) {
+      void convert(preset);
+    }
+  };
+
+  const deletePreset = () => {
+    const fallback =
+      DEFAULT_PRESETS.find((preset) => preset.id === DEFAULT_PRESET_ID) ?? DEFAULT_PRESETS[0];
+    storePresets(customPresets.filter((preset) => preset.id !== presetId));
+    setPresetId(fallback.id);
+    if (results.length) {
+      void convert(fallback);
+    }
+  };
+
   const close = () => dialogRef.current?.close();
 
   return (
     <div className="images">
-      <button onClick={() => dialogRef.current?.showModal()}>картинки</button>
+      <button className="nav-link" onClick={() => dialogRef.current?.showModal()}>
+        картинки
+      </button>
       <dialog ref={dialogRef} className="modal images-modal" onClose={reset}>
         <div className="modal-head">
           <h2>картинки</h2>
@@ -176,22 +319,29 @@ export const ImageBatch: FC = () => {
               onChange={add}
             />
             <select
-              value={quality}
+              value={presetId}
               disabled={busy}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                setQuality(next);
-                if (results.length) {
-                  void convert(next);
+              onChange={(event) => {
+                const next = event.target.value;
+                setPresetId(next);
+                const preset = presets.find((item) => item.id === next);
+                if (preset && results.length) {
+                  void convert(preset);
                 }
               }}
             >
-              {PRESETS.map((preset) => (
-                <option key={preset.quality} value={preset.quality}>
+              {presets.map((preset) => (
+                <option key={preset.id} value={preset.id}>
                   {preset.label}
                 </option>
               ))}
             </select>
+            <button onClick={toggleEditor}>+ пресет</button>
+            {customPresets.some((preset) => preset.id === presetId) ? (
+              <button className="ghost" onClick={deletePreset}>
+                удалить пресет
+              </button>
+            ) : null}
             <button
               className="primary"
               disabled={!files.length || busy}
@@ -205,6 +355,90 @@ export const ImageBatch: FC = () => {
               </button>
             ) : null}
           </div>
+          {editing && (
+            <div className="images-preset-editor">
+              <label>
+                название
+                <input
+                  value={draft.label}
+                  onChange={(event) =>
+                    setDraft((prev) => ({ ...prev, label: event.target.value }))
+                  }
+                />
+              </label>
+              <label>
+                quality
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={draft.quality}
+                  onChange={(event) =>
+                    setDraft((prev) => ({ ...prev, quality: event.target.value }))
+                  }
+                />
+              </label>
+              <label>
+                width
+                <input
+                  type="number"
+                  min={1}
+                  placeholder="авто"
+                  value={draft.width}
+                  onChange={(event) =>
+                    setDraft((prev) => ({ ...prev, width: event.target.value }))
+                  }
+                />
+              </label>
+              <label>
+                height
+                <input
+                  type="number"
+                  min={1}
+                  placeholder="авто"
+                  value={draft.height}
+                  onChange={(event) =>
+                    setDraft((prev) => ({ ...prev, height: event.target.value }))
+                  }
+                />
+              </label>
+              <label>
+                fit
+                <select
+                  value={draft.fit}
+                  onChange={(event) => {
+                    const next = FIT_OPTIONS.find((fit) => fit === event.target.value) ?? draft.fit;
+                    setDraft((prev) => ({ ...prev, fit: next }));
+                  }}
+                >
+                  {FIT_OPTIONS.map((fit) => (
+                    <option key={fit} value={fit}>
+                      {fit}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                effort
+                <input
+                  type="number"
+                  min={0}
+                  max={6}
+                  value={draft.effort}
+                  onChange={(event) =>
+                    setDraft((prev) => ({ ...prev, effort: event.target.value }))
+                  }
+                />
+              </label>
+              <button className="primary" onClick={createPreset}>
+                сохранить пресет
+              </button>
+              <button onClick={() => setEditing(false)}>отмена</button>
+              <span className="sub">
+                параметры sharp-cli; height работает только вместе с width
+              </span>
+            </div>
+          )}
           {files.length > 0 && (
             <ul className="images-files">
               {files.map((file, index) => (

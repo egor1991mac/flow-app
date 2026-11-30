@@ -1,3 +1,4 @@
+import { NavBar } from "@/components/nav-bar/nav-bar";
 import { ApolloProvider } from "@/lib/apollo/client";
 
 import type { Metadata } from "next";
@@ -18,7 +19,10 @@ export const metadata: Metadata = {
 const RootLayout: FC<RootLayoutProps> = ({ children }) => (
   <html lang="ru">
     <body>
-      <ApolloProvider>{children}</ApolloProvider>
+      <ApolloProvider>
+        <NavBar />
+        {children}
+      </ApolloProvider>
     </body>
   </html>
 );

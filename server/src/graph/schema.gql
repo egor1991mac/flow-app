@@ -251,3 +251,17 @@ input ApproveStageInput {
   n: Int!
   phrase: String!
 }
+
+type AccessEntry {
+  repos: [String!]!
+  role: String!
+  login: String!
+  password: String!
+}
+
+input AccessEntryInput {
+  repos: [String!]!
+  role: String!
+  login: String!
+  password: String!
+}

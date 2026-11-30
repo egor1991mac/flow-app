@@ -8,12 +8,13 @@ import type { CliDeps } from "../../../flow-core/src/cli.ts";
 import {
   readRegistry,
   readConfig,
+  writeAccess,
   stagesPath,
   globalStagesPath,
   readStages,
 } from "../../../flow-core/src/store.ts";
 import { branchName, cleanSummary } from "../../../flow-core/src/naming.ts";
-import { repoWebUrl } from "../../../flow-core/src/docs.ts";
+import { repoWebUrl, writeAgents } from "../../../flow-core/src/docs.ts";
 import { intakeId, typeKind } from "../../../flow-core/src/intake.ts";
 import {
   issueField,
@@ -28,6 +29,7 @@ import { hostsAdapter } from "../../../flow-core/src/adapters/hosts.ts";
 import { orcaSpace, noopSpace, orcaAvailable } from "../../../flow-core/src/adapters/space-orca.ts";
 import { opencodeAgent } from "../../../flow-core/src/adapters/agent-opencode.ts";
 import type { TaskType } from "../../../flow-core/src/types.ts";
+import type { AccessEntry } from "../../../flow-core/src/types.ts";
 
 export const HOME =
   process.env.FLOW_HOME ?? path.join(process.env.HOME ?? "", "orca/workspaces/all-projects");
@@ -150,6 +152,48 @@ export function taskBranches(task: {
   });
 }
 
+export function getAccess(): AccessEntry[] {
+  return readConfig(META).access ?? [];
+}
+
+export interface SaveAccessInput {
+  taskId?: string | null;
+  entries: AccessEntry[];
+}
+
+export function saveAccess(input: SaveAccessInput): InvokeResult {
+  const entries = input.entries.map((e) => ({
+    repos: (e.repos ?? []).map((r) => String(r).trim()).filter(Boolean),
+    role: String(e.role ?? "").trim(),
+    login: String(e.login ?? "").trim(),
+    password: String(e.password ?? ""),
+  }));
+  const bad = entries.findIndex((e) => !e.role || !e.login);
+  if (bad >= 0) return { ok: false, output: [], error: `строка ${bad + 1}: заполни роль и логин` };
+  writeAccess(META, entries);
+  const config = readConfig(META);
+  const registry = readRegistry(META);
+  const target = input.taskId ? registry.tasks[input.taskId] : null;
+  const tasks = target
+    ? [target]
+    : Object.values(registry.tasks).filter((t) => t.status === "active");
+  let updated = 0;
+  for (const task of tasks) {
+    if (!fs.existsSync(task.workspacePath)) continue;
+    const feature = task.parentId ? registry.tasks[task.parentId] ?? null : null;
+    writeAgents(task.workspacePath, task, feature, {
+      repoDir: (repo) => {
+        const local = path.join(task.workspacePath, repo);
+        return fs.existsSync(local) ? local : path.join(config.mainRoot, repo);
+      },
+      repos: config.repos,
+      access: entries,
+    });
+    updated += 1;
+  }
+  return { ok: true, output: [`сохранено доступов: ${entries.length}; AGENTS.md пересобран у задач: ${updated}`] };
+}
+
 export function branchNames(parentId?: string | null, part?: string | null): string[] {
   const config = readConfig(META);
   const needle = (part ?? "").trim().toLowerCase();
@@ -185,6 +229,27 @@ export interface CreateTaskInput {
 
 export interface CreateTaskResult extends InvokeResult {
   autoFeature?: string | null;
+}
+
+function pushDescriptionToYt(id: string, description?: string | null): string | null {
+  const text = description ?? "";
+  if (!text.trim()) return null;
+  if (!youtrackAdapter.updateIssueDescription) {
+    return "YouTrack: адаптер не умеет обновлять описание";
+  }
+  const res = youtrackAdapter.updateIssueDescription(id, text);
+  return res.ok ? null : `YouTrack: описание не отправлено — ${res.error ?? "ошибка"}`;
+}
+
+function withYtDescription<T extends InvokeResult>(
+  result: T,
+  id: string,
+  description?: string | null,
+): T {
+  if (!result.ok) return result;
+  const warning = pushDescriptionToYt(id, description);
+  if (!warning) return { ...result, output: [...result.output, "YouTrack: описание обновлено"] };
+  return { ...result, err: [...(result.err ?? []), warning] };
 }
 
 export function createTask(b: CreateTaskInput): CreateTaskResult {
@@ -255,7 +320,7 @@ export function createTask(b: CreateTaskInput): CreateTaskResult {
       });
       argv.push("--fixture", fx);
     }
-    return { ...invoke(argv), autoFeature };
+    return withYtDescription({ ...invoke(argv), autoFeature }, b.id, b.description);
   } finally {
     for (const f of tmpFiles) fs.rmSync(f, { force: true });
   }
@@ -287,30 +352,34 @@ export function editTask(b: EditTaskInput): InvokeResult {
   const argv = ["edit", id, "--summary", title, "--description", b.description ?? ""];
   if (b.mode) argv.push("--mode", b.mode);
   if (b.repos) argv.push("--repos", b.repos);
-  return invoke(argv);
+  return withYtDescription(invoke(argv), id, b.description);
 }
 
 export function switchTask(b: SwitchTaskInput): InvokeResult {
   if (!b.repos) return { ok: false, output: [], error: "выбери репозитории" };
   if (!b.id) return { ok: false, output: [], error: "укажи ID задачи" };
   const name = branchName(b.id, (b.type ?? "task") as TaskType, b.summary || b.id);
-  return invoke([
-    "switch",
-    name,
-    "--from",
-    b.from || "stage",
-    "--repos",
-    b.repos,
-    "--id",
+  return withYtDescription(
+    invoke([
+      "switch",
+      name,
+      "--from",
+      b.from || "stage",
+      "--repos",
+      b.repos,
+      "--id",
+      b.id,
+      "--type",
+      b.type ?? "task",
+      "--summary",
+      b.summary || b.id,
+      "--description",
+      b.description || "",
+      ...(b.parentId ? ["--parent", b.parentId] : []),
+    ]),
     b.id,
-    "--type",
-    b.type ?? "task",
-    "--summary",
-    b.summary || b.id,
-    "--description",
-    b.description || "",
-    ...(b.parentId ? ["--parent", b.parentId] : []),
-  ]);
+    b.description,
+  );
 }
 
 export interface IntakeResult {

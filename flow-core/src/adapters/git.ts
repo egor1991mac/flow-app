@@ -103,6 +103,10 @@ export const gitAdapter: GitPort = {
     const r = git(["-C", path, "remote", "get-url", "origin"]);
     return r.status === 0 ? r.stdout : null;
   },
+  currentBranch(path) {
+    const r = git(["-C", path, "rev-parse", "--abbrev-ref", "HEAD"]);
+    return r.status === 0 ? r.stdout : null;
+  },
   fetchFrom(path, source, ref) {
     return git(["-C", path, "fetch", "--quiet", source, `${ref}:${ref}`]).status === 0;
   },
