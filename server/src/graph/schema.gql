@@ -275,6 +275,7 @@ type RagflowSettings {
   url: String!
   hasKey: Boolean!
   datasetIds: [String!]!
+  defaultPrompt: String!
 }
 
 type RagflowDataset {
@@ -288,4 +289,16 @@ type RagflowDatasetsResult {
   ok: Boolean!
   error: String
   datasets: [RagflowDataset!]!
+}
+
+type RagflowChunk {
+  content: String!
+  document: String!
+  score: Float!
+}
+
+type RagflowRetrieveResult {
+  ok: Boolean!
+  error: String
+  chunks: [RagflowChunk!]!
 }

@@ -4,6 +4,7 @@ interface SaveRagflowSettingsArgs {
   url: string;
   apiKey?: string | null;
   datasetIds: string[];
+  defaultPrompt?: string | null;
 }
 
 export const mutationSaveRagflowSettingsResolver = {
@@ -13,6 +14,7 @@ export const mutationSaveRagflowSettingsResolver = {
         url: args.url,
         apiKey: args.apiKey ?? null,
         datasetIds: args.datasetIds,
+        defaultPrompt: args.defaultPrompt ?? null,
       }),
   },
 };

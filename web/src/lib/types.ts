@@ -212,6 +212,7 @@ export interface RagflowSettings {
   url: string;
   hasKey: boolean;
   datasetIds: string[];
+  defaultPrompt: string;
 }
 
 export interface RagflowDataset {
@@ -225,4 +226,16 @@ export interface RagflowDatasetsResult {
   ok: boolean;
   error?: string | null;
   datasets: RagflowDataset[];
+}
+
+export interface RagflowChunk {
+  content: string;
+  document: string;
+  score: number;
+}
+
+export interface RagflowRetrieveResult {
+  ok: boolean;
+  error?: string | null;
+  chunks: RagflowChunk[];
 }

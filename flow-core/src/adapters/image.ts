@@ -14,25 +14,75 @@ function sharp(args: string[]): number {
 
 export const imageAdapter: ImagePort = {
   convert(input, output, options = {}) {
-    const { quality = 80, width = 0, height = 0, fit = "inside", effort = 4 } = options;
-    const args = [
-      "-i",
-      input,
-      "-o",
-      output,
-      "-f",
-      "webp",
-      "-q",
-      String(quality),
-      "--effort",
-      String(effort),
-    ];
+    const {
+      quality = 80,
+      width = 0,
+      height = 0,
+      fit = "inside",
+      effort = 4,
+      mode = "lossy",
+      alphaQuality = 80,
+      preset = "default",
+      chroma = "4:2:0",
+      format = "webp",
+      rotate = 0,
+      sharpen = 0,
+      blur = 0,
+    } = options;
+    const args = ["-i", input, "-o", output, "-f", format, "-q", String(quality)];
+    if (mode === "lossless") {
+      args.push("--lossless");
+    }
+    if (mode === "near") {
+      args.push("--nearLossless");
+    }
+    if (alphaQuality !== 80) {
+      args.push("--alphaQuality", String(alphaQuality));
+    }
+    if (preset !== "default") {
+      args.push("--preset", preset);
+    }
+    if (chroma === "4:4:4") {
+      args.push("--chromaSubsampling", "4:4:4");
+    }
+    if (options.progressive) {
+      args.push("--progressive");
+    }
+    if (options.metadata) {
+      args.push("--metadata");
+    }
+    if (options.smartSubsample) {
+      args.push("--smartSubsample");
+    }
+    if (options.autoOrient) {
+      args.push("--autoOrient");
+    }
+    args.push("--effort", String(effort));
     if (width > 0) {
-      args.push("resize", String(width));
+      const resize = ["resize", String(width)];
       if (height > 0) {
-        args.push(String(height));
+        resize.push(String(height));
       }
-      args.push("--fit", fit);
+      resize.push("--fit", fit);
+      if (options.withoutEnlargement) {
+        resize.push("--withoutEnlargement");
+      }
+      if (options.kernel) {
+        resize.push("--kernel", options.kernel);
+      }
+      if (options.position) {
+        resize.push("--position", options.position);
+      }
+      args.push("--", ...resize);
+    }
+    if (sharpen > 0) {
+      args.push("--", "sharpen", String(sharpen));
+    }
+    if (blur > 0) {
+      args.push("--", "blur", String(blur));
+    }
+    if (rotate > 0) {
+      args.push("--", "rotate", String(rotate));
     }
     return sharp(args) === 0;
   },

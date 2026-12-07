@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { NodeHtmlMarkdown } from "node-html-markdown";
 import { META } from "./flow-api.ts";
 import type { InvokeResult } from "./flow-api.ts";
 import { writeJsonAtomic } from "../../../flow-core/src/store.ts";
@@ -20,12 +21,14 @@ interface StoredSettings {
   url: string;
   apiKeyEnc: string;
   datasetIds: string[];
+  defaultPrompt: string;
 }
 
 export interface RagflowSettings {
   url: string;
   hasKey: boolean;
   datasetIds: string[];
+  defaultPrompt: string;
 }
 
 export interface RagflowDataset {
@@ -45,6 +48,19 @@ export interface SaveRagflowSettingsInput {
   url: string;
   apiKey?: string | null;
   datasetIds: string[];
+  defaultPrompt?: string | null;
+}
+
+export interface RagflowChunk {
+  content: string;
+  document: string;
+  score: number;
+}
+
+export interface RagflowRetrieveResult {
+  ok: boolean;
+  error?: string;
+  chunks: RagflowChunk[];
 }
 
 interface RagflowOk {
@@ -122,6 +138,7 @@ function readStoredSettings(): StoredSettings | null {
       datasetIds: Array.isArray(raw.datasetIds)
         ? raw.datasetIds.filter((id): id is string => typeof id === "string")
         : [],
+      defaultPrompt: typeof raw.defaultPrompt === "string" ? raw.defaultPrompt : "",
     };
   } catch {
     return null;
@@ -241,8 +258,13 @@ export async function listDatasets(): Promise<RagflowDatasetsResult> {
 
 export function getRagflowSettings(): RagflowSettings {
   const stored = readStoredSettings();
-  if (!stored) return { url: "", hasKey: false, datasetIds: [] };
-  return { url: stored.url, hasKey: resolveApiKey(stored).ok, datasetIds: stored.datasetIds };
+  if (!stored) return { url: "", hasKey: false, datasetIds: [], defaultPrompt: "" };
+  return {
+    url: stored.url,
+    hasKey: resolveApiKey(stored).ok,
+    datasetIds: stored.datasetIds,
+    defaultPrompt: stored.defaultPrompt,
+  };
 }
 
 export async function saveRagflowSettings(input: SaveRagflowSettingsInput): Promise<InvokeResult> {
@@ -265,10 +287,74 @@ export async function saveRagflowSettings(input: SaveRagflowSettingsInput): Prom
   if (!probe.ok) return { ok: false, output: [], error: probe.error };
 
   const datasetIds = Array.from(new Set(input.datasetIds.map((id) => id.trim()).filter(Boolean)));
+  const defaultPrompt = (input.defaultPrompt ?? stored?.defaultPrompt ?? "").trim();
   fs.mkdirSync(META, { recursive: true });
-  writeJsonAtomic(SETTINGS_FILE, { url, apiKeyEnc, datasetIds });
+  writeJsonAtomic(SETTINGS_FILE, { url, apiKeyEnc, datasetIds, defaultPrompt });
   return {
     ok: true,
     output: [`настройки RAGFlow сохранены: ${url}; датасетов: ${datasetIds.length}`],
   };
+}
+
+function chunkDocument(value: Record<string, unknown>): string {
+  if (typeof value.document_keyword === "string" && value.document_keyword) return value.document_keyword;
+  if (typeof value.document_name === "string") return value.document_name;
+  return "";
+}
+
+const KNOWN_HTML =
+  "html|body|div|span|p|br|table|thead|tbody|tfoot|tr|td|th|ul|ol|li|h[1-6]|em|strong|b|i|u|a|img|pre|code|blockquote|hr|section|article|font|sup|sub|small|figure|figcaption|dl|dt|dd";
+
+const ANGLE_TOKEN = new RegExp(`^<\\s*\\/?\\s*(?:${KNOWN_HTML})(?:\\s[^>]*)?\\/?>$`, "i");
+
+// RAGFlow отдаёт markdown, где код-токены стоят в угловых скобках (<Resource>); конвертер принял бы их за теги
+const guardAngleTokens = (text: string): string =>
+  text.replace(/<\s*\/?\s*[A-Za-z][^>]{0,60}>/g, (match) =>
+    ANGLE_TOKEN.test(match) ? match : match.replace(/</g, "\uE000")
+  );
+
+const restoreAngleTokens = (text: string): string => text.replace(/\uE000/g, "<");
+
+const HTML_TAG = new RegExp(`</?(?:${KNOWN_HTML})(?:\\s[^>]*)?/?>`, "i");
+
+function toMarkdown(content: string): string {
+  if (!HTML_TAG.test(content)) return content.trim();
+  return restoreAngleTokens(NodeHtmlMarkdown.translate(guardAngleTokens(content)))
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function toChunk(value: unknown): RagflowChunk | null {
+  if (!isRecord(value) || typeof value.content !== "string") return null;
+  const content = toMarkdown(value.content);
+  if (!content) return null;
+  return {
+    content,
+    document: chunkDocument(value),
+    score: typeof value.similarity === "number" ? value.similarity : 0,
+  };
+}
+
+export async function retrieveRagflow(question: string): Promise<RagflowRetrieveResult> {
+  const trimmed = question.trim();
+  if (!trimmed) return { ok: false, error: "пустой вопрос к RAGFlow", chunks: [] };
+  const datasetIds = readStoredSettings()?.datasetIds ?? [];
+  if (datasetIds.length === 0) {
+    return { ok: false, error: "выбери датасеты RAGFlow в настройках", chunks: [] };
+  }
+  const res = await ragflowRequest("POST", "/api/v1/retrieval", {
+    question: trimmed,
+    dataset_ids: datasetIds,
+    include_knowledge_compilation: false,
+  });
+  if (!res.ok) return { ok: false, error: res.error, chunks: [] };
+  const rows = isRecord(res.data) && Array.isArray(res.data.chunks) ? res.data.chunks : [];
+  const allowed = new Set(datasetIds);
+  // чанк без dataset_id (старая версия RAGFlow) не отбрасываем: принадлежность проверить нечем
+  const mine = rows.filter((row) => {
+    if (!isRecord(row)) return false;
+    return typeof row.dataset_id !== "string" || allowed.has(row.dataset_id);
+  });
+  const chunks = mine.map(toChunk).filter((chunk): chunk is RagflowChunk => chunk !== null);
+  return { ok: true, chunks };
 }

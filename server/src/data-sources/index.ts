@@ -47,10 +47,12 @@ import type {
 import {
   getRagflowSettings,
   listDatasets,
+  retrieveRagflow,
   saveRagflowSettings,
 } from "./ragflow-api.ts";
 import type {
   RagflowDatasetsResult,
+  RagflowRetrieveResult,
   RagflowSettings,
   SaveRagflowSettingsInput,
 } from "./ragflow-api.ts";
@@ -76,6 +78,7 @@ export interface FlowApi {
   getRagflowSettings(): RagflowSettings;
   saveRagflowSettings(input: SaveRagflowSettingsInput): Promise<InvokeResult>;
   listRagflowDatasets(): Promise<RagflowDatasetsResult>;
+  retrieveRagflow(question: string): Promise<RagflowRetrieveResult>;
   getBranchNames(parentId?: string | null, part?: string | null): string[];
   getBranchPreview(
     id: string,
@@ -166,6 +169,10 @@ export const getDataSources = (): FlowApi => ({
 
   listRagflowDatasets() {
     return listDatasets();
+  },
+
+  retrieveRagflow(question) {
+    return retrieveRagflow(question);
   },
 
   getBranchNames(parentId?: string | null, part?: string | null) {

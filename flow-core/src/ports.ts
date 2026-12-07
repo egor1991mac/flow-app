@@ -132,6 +132,21 @@ export interface ImageConvertOptions {
   height?: number;
   fit?: string;
   effort?: number;
+  mode?: "lossy" | "lossless" | "near";
+  alphaQuality?: number;
+  preset?: string;
+  chroma?: string;
+  progressive?: boolean;
+  metadata?: boolean;
+  smartSubsample?: boolean;
+  withoutEnlargement?: boolean;
+  autoOrient?: boolean;
+  kernel?: string;
+  position?: string;
+  format?: string;
+  rotate?: number;
+  sharpen?: number;
+  blur?: number;
 }
 
 export interface ImagePort {

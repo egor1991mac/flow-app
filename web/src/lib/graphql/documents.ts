@@ -188,17 +188,42 @@ export const QUERY_RAGFLOW_SETTINGS = gql`
       url
       hasKey
       datasetIds
+      defaultPrompt
     }
   }
 `;
 
 export const MUTATION_SAVE_RAGFLOW_SETTINGS = gql`
-  mutation SaveRagflowSettings($url: String!, $apiKey: String, $datasetIds: [String!]!) {
-    saveRagflowSettings(url: $url, apiKey: $apiKey, datasetIds: $datasetIds) {
+  mutation SaveRagflowSettings(
+    $url: String!
+    $apiKey: String
+    $datasetIds: [String!]!
+    $defaultPrompt: String
+  ) {
+    saveRagflowSettings(
+      url: $url
+      apiKey: $apiKey
+      datasetIds: $datasetIds
+      defaultPrompt: $defaultPrompt
+    ) {
       ok
       output
       error
       err
+    }
+  }
+`;
+
+export const QUERY_RAGFLOW_RETRIEVE = gql`
+  query RagflowRetrieve($question: String!) {
+    ragflowRetrieve(question: $question) {
+      ok
+      error
+      chunks {
+        content
+        document
+        score
+      }
     }
   }
 `;

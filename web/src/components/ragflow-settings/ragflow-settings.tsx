@@ -33,6 +33,7 @@ export const RagflowSettings: FC = () => {
   const [save, { loading: saving }] = useMutation<SaveData>(MUTATION_SAVE_RAGFLOW_SETTINGS);
   const [url, setUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [prompt, setPrompt] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
   const [msg, setMsg] = useState("");
@@ -44,11 +45,15 @@ export const RagflowSettings: FC = () => {
   const datasets = datasetsQuery.data?.ragflowDatasets.datasets ?? [];
   const datasetsError =
     datasetsQuery.error?.message ?? datasetsQuery.data?.ragflowDatasets.error ?? "";
+  const savedIds = settings?.datasetIds ?? [];
+  const unsaved =
+    selected.length !== savedIds.length || selected.some((id) => !savedIds.includes(id));
 
   useEffect(() => {
     if (!settings) return;
     setUrl(settings.url);
     setSelected(settings.datasetIds);
+    setPrompt(settings.defaultPrompt);
   }, [settings]);
 
   const visible = useMemo(() => {
@@ -68,7 +73,7 @@ export const RagflowSettings: FC = () => {
   const submit = async (nextUrl: string, nextKey: string | null) => {
     try {
       const result = await save({
-        variables: { url: nextUrl, apiKey: nextKey, datasetIds: selected },
+        variables: { url: nextUrl, apiKey: nextKey, datasetIds: selected, defaultPrompt: prompt },
       });
       const res = result.data?.saveRagflowSettings;
       if (!res?.ok) {
@@ -132,6 +137,9 @@ export const RagflowSettings: FC = () => {
           onChange={(e) => setFilter(e.target.value)}
         />
         <span className="sub">выбрано {selected.length}</span>
+        {unsaved ? (
+          <span className="sub ragflow-error">выбор не сохранён — поиск идёт по сохранённым датасетам</span>
+        ) : null}
         <button disabled={saving} onClick={() => void saveSelection()}>
           Сохранить выбор
         </button>
@@ -173,6 +181,15 @@ export const RagflowSettings: FC = () => {
               value={apiKey}
               placeholder={hasKey ? "ключ сохранён" : "api key"}
               onChange={(e) => setApiKey(e.target.value)}
+            />
+          </label>
+          <label className="ragflow-prompt">
+            Промпт по умолчанию
+            <textarea
+              value={prompt}
+              rows={3}
+              placeholder="что искать в базе знаний — вопрос к RAGFlow по умолчанию"
+              onChange={(e) => setPrompt(e.target.value)}
             />
           </label>
         </div>

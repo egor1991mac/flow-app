@@ -22,8 +22,9 @@
 | `job` | `id: String!` | `{log, done, code}` фоновой job |
 | `search` | `q: String!` | память задач: `{ok, indexed, results[]}`, топ-8 по косинусу |
 | `access` | — | общий список доступов из `config.json`: `[{repos, role, login, password}]` |
-| `ragflowSettings` | — | `{url, hasKey, datasetIds}` из `.orca-flow/ragflow.json`; сам ключ не отдаётся |
+| `ragflowSettings` | — | `{url, hasKey, datasetIds, defaultPrompt}` из `.orca-flow/ragflow.json`; сам ключ не отдаётся |
 | `ragflowDatasets` | — | `{ok, error, datasets: [{id, name, documentCount, chunkCount}]}` — список датасетов RAGFlow через прокси |
+| `ragflowRetrieve` | `question: String!` | `{ok, error, chunks: [{content, document, score}]}` — поиск по выбранным в настройках датасетам (`POST /api/v1/retrieval`) |
 
 ## Мутации
 
@@ -37,7 +38,7 @@
 | `mergeTask` | `id: String!, yes: Boolean` | merge ветки задачи в Фичу |
 | `finishTask` | `id: String!, yes: Boolean, dryRun: Boolean` | закрытие; `dryRun` — список гейтов |
 | `saveAccess` | `taskId: String, entries: [AccessEntryInput!]!` | записать доступы в `config.json` и пересобрать AGENTS.md: одной задачи при `taskId`, иначе всех активных |
-| `saveRagflowSettings` | `url: String!, apiKey: String, datasetIds: [String!]!` | проверить связку url+ключ пробой к RAGFlow и записать `ragflow.json`; `apiKey: null` — оставить прежний ключ |
+| `saveRagflowSettings` | `url: String!, apiKey: String, datasetIds: [String!]!, defaultPrompt: String` | проверить связку url+ключ пробой к RAGFlow и записать `ragflow.json`; `apiKey: null` — оставить прежний ключ, `defaultPrompt: null` — прежний промпт |
 
 ## Форматы ответов
 
@@ -56,11 +57,22 @@
 - `saveRagflowSettings`: невалидный url (не http/https) или неуспешная проба
   `GET /api/v1/datasets?page=1&page_size=1` — `{ok: false, error}`, файл не пишется; успех —
   `output: ["настройки RAGFlow сохранены: <url>; датасетов: N"]`.
+- `ragflowRetrieve`: без выбранных датасетов — `error: "выбери датасеты RAGFlow в настройках"`,
+  пустой вопрос — `error: "пустой вопрос к RAGFlow"`; успех — чанки с текстом, именем документа
+  и `similarity`, порядок как у RAGFlow.
 - `createTask`/`editTask`/`switchTask`: непустое описание уходит в YouTrack
   (`youtrack issue update --description-file -`); сбой обновления — не ошибка операции,
   а предупреждение в `err[]`.
 - `/api/convert` (не GraphQL): `quality` 1–100, `width`/`height` до 20000 (height — только
-  с width), `fit ∈ inside|cover|contain|fill|outside`, `effort` 0–6; ответ — webp.
+  с width), `fit ∈ inside|cover|contain|fill|outside`, `effort` 0–6,
+  `mode ∈ lossy|lossless|near`, `alphaQuality` 0–100,
+  `preset ∈ default|photo|picture|drawing|icon|text`, `chroma ∈ 4:2:0|4:4:4`,
+  `kernel ∈ nearest|linear|cubic|mitchell|lanczos2|lanczos3|mks2013|mks2021`,
+  `position ∈ centre|north|east|south|west|northeast|southeast|southwest|northwest|entropy|attention`,
+  `format ∈ webp|avif`, `rotate ∈ 0|90|180|270`, `sharpen` 0–10, `blur` 0–20;
+  флаги `progressive`, `metadata`, `smartSubsample`, `withoutEnlargement`, `autoOrient` — `1`.
+  Невалидное значение падает в дефолт, неизвестные параметры игнорируются.
+  Ответ — `image/webp` или `image/avif` по `format`.
 
 ## Клиент
 

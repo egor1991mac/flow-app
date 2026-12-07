@@ -50,8 +50,13 @@ npm run build && npm run serve   # UI :17000, создание :17003, api :1710
   `.orca-flow/ragflow.key` (0600). BFF проксирует RAGFlow через datasource, открытого REST-прокси нет.
 - **Описание задачи — markdown**: рендер `react-markdown` + `remark-gfm`, блоки `mermaid`
   рисуются на клиенте; кнопки «MD/Aa» (исходник) и «⛶» (на весь экран).
-- **Картинки**: пресеты sharp-cli (quality, width/height, fit, effort) — встроенные и свои
-  (localStorage `flow.images.presets`), превью до/после, сохранение в выбранную папку.
+- **Картинки**: модалка со всех страниц — конвертация в webp/avif, пресеты sharp-cli
+  (quality, width/height, fit, effort; встроенные и свои в localStorage `flow.images.presets`),
+  у каждого файла свои настройки с пересборкой на лету (качество, effort, alphaQuality, sharpen,
+  blur, режим webp, fit, пресет, хром, ядро и позиция ресайза, поворот, формат,
+  флаги progressive/metadata/smartSubsample/без увеличения/по EXIF — описание в тултипе поля),
+  сравнение до/после перетаскиваемой полосой, зум с пресетами ширины экрана,
+  переименование файла и сохранение в выбранную папку.
 - **Описание задачи → YouTrack**: `createTask`/`editTask`/`switchTask` отправляют описание
   в issue; неудача — предупреждение, а не провал операции.
 - **Режим «просто ветка»**: ветка в основном клоне, `TASK.md`/`AGENTS.md`, пространство Orca

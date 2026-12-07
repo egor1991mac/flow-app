@@ -23,6 +23,7 @@ import { queryConfigAccessResolver } from "./config/query-config-access/query-co
 import { mutationConfigSaveAccessResolver } from "./config/mutation-config-save-access/mutation-config-save-access.resolver.ts";
 import { queryRagflowSettingsResolver } from "./ragflow/query-ragflow-settings/query-ragflow-settings.resolver.ts";
 import { queryRagflowDatasetsResolver } from "./ragflow/query-ragflow-datasets/query-ragflow-datasets.resolver.ts";
+import { queryRagflowRetrieveResolver } from "./ragflow/query-ragflow-retrieve/query-ragflow-retrieve.resolver.ts";
 import { mutationSaveRagflowSettingsResolver } from "./ragflow/mutation-save-ragflow-settings/mutation-save-ragflow-settings.resolver.ts";
 import { queryBranchesResolver } from "./config/query-branches/query-branches.resolver.ts";
 import { queryIntakeResolver } from "./intake/query-intake/query-intake.resolver.ts";
@@ -61,6 +62,7 @@ const operations: Array<{ Query?: Record<string, unknown>; Mutation?: Record<str
   mutationConfigSaveAccessResolver,
   queryRagflowSettingsResolver,
   queryRagflowDatasetsResolver,
+  queryRagflowRetrieveResolver,
   mutationSaveRagflowSettingsResolver,
   queryBranchesResolver,
   queryIntakeResolver,
