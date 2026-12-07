@@ -7,7 +7,7 @@ import { readRegistry, readConfig, writeJsonAtomic, lock, unlock, stagesPath, gl
 import { branchName, dockerProject, cleanSummary } from "./naming.ts";
 import { resolveRepos } from "./repos.ts";
 import { resolveStartPoint, normalizeRef, externalBaseUnresolved } from "./base.ts";
-import { createPlan, featureAddPlan, reposToAddToFeature, taskDirtyFiles } from "./workspace.ts";
+import { featureAddPlan, reposToAddToFeature, taskDirtyFiles } from "./workspace.ts";
 import { allocatePorts, writeEnv, renderCompose } from "./stack.ts";
 import { mergePrecheck, finishGates, setStageStatus, approveStage } from "./gates.ts";
 import { intakeId, parentDecision } from "./intake.ts";
@@ -128,7 +128,15 @@ function cmdNew(deps: CliDeps, argv: string[]): void {
         config,
       });
       if (decision.action === "error") die(deps, decision.message);
-      startByRepo[repo] = decision.action === "explicit" ? (decision.ref ?? "") : decision.ref;
+      const ref = decision.action === "explicit" ? decision.ref ?? "" : decision.ref;
+      const known = ref && (headRefs.includes(ref) || originRefs.includes(ref) || originRefs.includes(`origin/${ref}`));
+      if (!known) {
+        const fallback = config.repos[repo]?.baseBranch ?? "origin/stage";
+        deps.err(`${repo}: ${ref || "основа"} пока нет в доноре, план от ${fallback}`);
+        startByRepo[repo] = fallback;
+      } else {
+        startByRepo[repo] = ref;
+      }
     }
   }
   if (attachRef) branch = attachRef;
@@ -146,20 +154,7 @@ function cmdNew(deps: CliDeps, argv: string[]): void {
 
   lock(deps.metaDir);
   try {
-    const created: string[] = [];
     fs.mkdirSync(ws, { recursive: true });
-    for (const op of createPlan(repos, branch, ws, startByRepo)) {
-      const donor = path.join(config.donorsRoot, `${op.repo}.git`);
-      if (!deps.git.worktreeAdd(donor, op.branch, op.path, op.start, !attachRef)) {
-        for (const r of created) {
-          deps.git.worktreeRemove(path.join(config.donorsRoot, `${r}.git`), path.join(ws, r), true);
-          deps.git.branchDelete(path.join(config.donorsRoot, `${r}.git`), branch);
-        }
-        die(deps, `cannot create worktrees for ${plan.id}`);
-      }
-      deps.git.unsetUpstream(op.path);
-      created.push(op.repo);
-    }
     const task: Task = {
       id: plan.id, type, parentId: parent, parentExternal: external, titleRu: plan.titleRu,
       description: plan.description, branch, workspacePath: ws, repos, activeRepos: repos,
@@ -175,14 +170,12 @@ function cmdNew(deps: CliDeps, argv: string[]): void {
   } finally {
     unlock(deps.metaDir);
   }
-  const task = registry.tasks[plan.id]!;
-  writeSpec(ws, task);
-  writeAgents(ws, task, feature, { repos: config.repos, access: config.access });
-  linkSpace(deps, config, task, feature);
-  const passedStages = deps.space.available() ? [1, 2, 3, 4, 5] : [1, 2, 3, 5];
-  recordStages(deps, plan.id, passedStages, "авто: выполнено pipeline (задача, база, копии, ТЗ)");
-  deps.out(`created ${plan.id} (${type})`);
-  deps.out(`next: flow up ${plan.id} --start (или кнопка «Старт» в UI)`);
+  recordStages(deps, plan.id, {
+    1: `YouTrack: ${plan.titleRu}`,
+    2: `основа: ${repos.map((r) => `${r} → ${startByRepo[r] ?? "—"}`).join(", ")}`,
+  });
+  deps.out(`created ${plan.id} (${type}): план без копий, веток и пространства`);
+  deps.out(`next: flow up ${plan.id} --start (кнопка «Старт») — копии, пространство, ТЗ, стек`);
 }
 
 function shareRepoEnv(ws: string, repo: string, config: Config, deps: CliDeps): void {
@@ -211,14 +204,6 @@ function repoPath(config: Config, ws: string, repo: string): string | null {
   return fs.existsSync(main) ? main : null;
 }
 
-function agentWorkdirs(task: Task, config: Config): Array<{ repo: string; dir: string }> {
-  const dirs = task.repos.flatMap((repo) => {
-    const dir = repoPath(config, task.workspacePath, repo);
-    return dir ? [{ repo, dir }] : [];
-  });
-  return dirs.length > 0 ? dirs : [{ repo: "", dir: task.workspacePath }];
-}
-
 function branchLinks(deps: CliDeps, config: Config, repos: string[], ws: string, branch: string): string[] {
   const links: string[] = [];
   for (const repo of repos) {
@@ -229,7 +214,7 @@ function branchLinks(deps: CliDeps, config: Config, repos: string[], ws: string,
   return links;
 }
 
-function agentPrompt(deps: CliDeps, task: Task, feature: Task | null, repo?: string): string {
+function agentPrompt(deps: CliDeps, task: Task, feature: Task | null): string {
   const config = readConfig(deps.metaDir);
   const ws = task.workspacePath;
   const repos = task.repos.map((r) => {
@@ -243,7 +228,6 @@ function agentPrompt(deps: CliDeps, task: Task, feature: Task | null, repo?: str
     `Ветка задачи \`${task.branch}\`, репозитории: ${repos.join(", ")}`,
     ...branchLinks(deps, config, task.repos, ws, task.branch),
   ];
-  if (repo) lines.push(`Этот чат ведёт репозиторий ${repo}: правки только в нём, остальные репозитории задачи — в отдельных чатах.`);
   if (task.parentId) {
     const bases = Object.values(task.bases ?? {}).filter(Boolean);
     const parentBranches = [...new Set([...(feature ? [feature.branch] : []), ...bases])];
@@ -337,6 +321,80 @@ function linkSpace(deps: CliDeps, config: Config, task: Task, feature: Task | nu
   }
 }
 
+interface SimpleStart {
+  branches: string[];
+  space: string;
+  terminals: string[];
+}
+
+function materializeSimple(deps: CliDeps, config: Config, registry: Registry, task: Task): SimpleStart {
+  const ws = task.workspacePath;
+  const bases: Record<string, string> = { ...(task.bases ?? {}) };
+  const branches: string[] = [];
+  for (const repo of task.repos) {
+    const dir = path.join(config.mainRoot, repo);
+    if (!fs.existsSync(dir)) die(deps, `main clone is missing: ${dir}`);
+    if (!deps.git.revParseVerify(dir, "HEAD")) die(deps, `main clone is not a git repository: ${dir}`);
+    const configured = normalizeRef(config.repos[repo]?.baseBranch ?? "origin/stage");
+    let base = normalizeRef(bases[repo] ?? configured);
+    if (
+      base !== configured &&
+      !deps.git.revParseVerify(dir, `origin/${base}`) &&
+      !deps.git.revParseVerify(dir, base)
+    ) {
+      deps.out(`${repo}: основы ${base} нет в клоне, беру ${configured}`);
+      base = configured;
+    }
+    bases[repo] = base;
+    if (deps.git.revParseVerify(dir, `refs/heads/${task.branch}`)) {
+      if (deps.git.currentBranch(dir) !== task.branch) {
+        if (deps.git.statusPorcelain(dir).length > 0) die(deps, `${repo}: main clone has uncommitted changes: ${dir}`);
+        if (!deps.git.checkout(dir, task.branch)) die(deps, `${repo}: cannot switch the main clone to ${task.branch}`);
+      }
+      deps.out(`${repo}: ${task.branch} (ветка уже есть)`);
+      branches.push(`${repo}: ветка уже была, переключил на неё`);
+      continue;
+    }
+    const start = deps.git.revParseVerify(dir, `origin/${base}`) ? `origin/${base}` : base;
+    if (!deps.git.revParseVerify(dir, start)) die(deps, `${repo}: base ${base} is not in the clone: ${dir}`);
+    if (!deps.git.checkoutNew(dir, task.branch, start)) {
+      die(deps, `${repo}: cannot create ${task.branch} from ${base}: ${deps.git.lastError ?? "unknown error"}`);
+    }
+    deps.out(`${repo}: ${task.branch} (from ${base})`);
+    branches.push(`${repo}: ${task.branch} от ${base}`);
+  }
+  lock(deps.metaDir);
+  try {
+    task.bases = bases;
+    task.activeRepos = task.repos;
+    writeJsonAtomic(path.join(deps.metaDir, "state.json"), registry);
+  } finally {
+    unlock(deps.metaDir);
+  }
+  const feature = task.parentId ? registry.tasks[task.parentId] ?? null : null;
+  const dirOf = (repo: string) => repoPath(config, ws, repo) ?? path.join(ws, repo);
+  writeSpec(ws, task);
+  writeAgents(ws, task, feature, { repoDir: dirOf, repos: config.repos, access: config.access });
+  const space = deps.space.available()
+    ? (linkSpace(deps, config, task, feature), `Orca: папка задачи и репозитории (${task.repos.join(", ")})`)
+    : "Orca недоступна: пространство не собрано";
+  const terminals: string[] = [];
+  for (const repo of task.repos) {
+    const dir = dirOf(repo);
+    const makefile = path.join(dir, "Makefile");
+    if (!deps.space.available() || !fs.existsSync(makefile) || !/^dev:/m.test(fs.readFileSync(makefile, "utf8"))) {
+      terminals.push(`${repo}: терминал не нужен (нет make dev)`);
+      continue;
+    }
+    if (deps.space.createTerminal(dir, `flow:${task.id} ${repo}`, "make dev")) {
+      terminals.push(`${repo}: make dev`);
+    } else {
+      terminals.push(`${repo}: терминал не создался`);
+    }
+  }
+  return { branches, space, terminals };
+}
+
 function cmdAgent(deps: CliDeps, argv: string[]): void {
   const { pos, flags } = parseFlags(argv);
   const id = pos[0];
@@ -351,26 +409,15 @@ function cmdAgent(deps: CliDeps, argv: string[]): void {
   writeAgents(ws, task, feature, { repoDir: (r) => repoPath(config, ws, r) ?? path.join(ws, r), repos: config.repos, access: config.access });
   if (task.mode !== "simple") ensureTaskWorktrees(deps, config, registry, task);
   linkSpace(deps, config, task, feature);
-  const dirs = agentWorkdirs(task, config);
-  const failed: string[] = [];
-  let launched = 0;
-  for (const { repo, dir } of dirs) {
-    const existing = deps.space.listAgents?.(dir) ?? [];
-    if (existing.length > 0 && !flags.force) {
-      deps.out(`сессия уже есть: ${repo || dir} — ${existing.map((a) => `«${a.title}» (${a.state})`).join(", ")}`);
-      continue;
-    }
-    if (dir === ws) deps.space.registerFolder(dir); // Orca запускает агента только в известном workspace
-    const prompt = agentPrompt(deps, task, feature, repo || undefined);
-    const ok = deps.space.available() ? deps.space.launchAgent(dir, prompt) : deps.agent.launchChat(dir, prompt);
-    if (!ok) failed.push(repo || dir);
-    else {
-      launched += 1;
-      deps.out(`агент запущен: ${dir}`);
-    }
+  const existing = deps.space.listAgents?.(ws) ?? [];
+  if (existing.length > 0 && !flags.force) {
+    deps.out(`сессия по задаче уже есть: ${existing.map((a) => `«${a.title}» (${a.state})`).join(", ")} — --force, чтобы открыть новую`);
+    return;
   }
-  if (failed.length > 0) die(deps, `cannot launch agent (orca/opencode): ${failed.join(", ")}`);
-  if (launched === 0 && dirs.length > 0) deps.out("новых сессий нет: у каждого репозитория уже есть чат (--force, чтобы открыть новый)");
+  const prompt = agentPrompt(deps, task, feature);
+  const ok = deps.space.available() ? deps.space.launchAgent(ws, prompt) : deps.agent.launchChat(ws, prompt);
+  if (!ok) die(deps, `cannot launch agent (orca/opencode): ${ws}`);
+  deps.out(`агент запущен в задаче: ${ws} (репозитории и ветки — в контексте промпта)`);
 }
 
 function cmdUp(deps: CliDeps, argv: string[]): void {
@@ -381,11 +428,32 @@ function cmdUp(deps: CliDeps, argv: string[]): void {
   const task = registry.tasks[id];
   if (!task) die(deps, `task not found: ${id}`);
   if (task.status !== "active") die(deps, `${id} is not active: ${task.status}`);
-  if (task.mode === "simple") {
-    die(deps, `${id}: режим «просто ветка» — серверы поднимаются терминалами Orca (make dev), Docker не используется`);
-  }
   const ws = task.workspacePath;
   if (!fs.existsSync(ws)) die(deps, `workspace is missing: ${ws}`);
+  const feature = task.parentId ? registry.tasks[task.parentId] ?? null : null;
+  if (task.mode === "simple") {
+    const started = materializeSimple(deps, config, registry, task);
+    recordStages(deps, id, {
+      3: started.branches.join("; "),
+      4: started.space,
+      5: `TASK.md и AGENTS.md в ${ws}`,
+      6: started.terminals.join("; "),
+      7: `рабочее место: ${task.repos.map((r) => path.join(config.mainRoot, r)).join(", ")}`,
+    });
+    deps.out(`${id}: готово (режим «просто ветка», Docker не используется)`);
+    return;
+  }
+  ensureTaskWorktrees(deps, config, registry, task);
+  writeSpec(ws, task);
+  writeAgents(ws, task, feature, { repos: config.repos, access: config.access });
+  const space = deps.space.available()
+    ? (linkSpace(deps, config, task, feature), `Orca: папка задачи и репозитории (${task.repos.join(", ")})`)
+    : "Orca недоступна: пространство не собрано";
+  recordStages(deps, id, {
+    3: `worktree-копии: ${task.repos.join(", ")} в ${ws}`,
+    4: space,
+    5: `TASK.md и AGENTS.md в ${ws}`,
+  });
   const file = path.join(ws, "docker-compose.yml");
   if (deps.docker.composePsRunning(task.dockerProject, file)) {
     deps.out(`${id} is already up`);
@@ -403,7 +471,6 @@ function cmdUp(deps: CliDeps, argv: string[]): void {
   const tpl = fs.readFileSync(path.join(deps.metaDir, "templates/docker-compose.tpl.yml"), "utf8");
   fs.writeFileSync(file, renderCompose(tpl, task.repos));
   applyBffPatch(ws, config, deps);
-  const feature = task.parentId ? registry.tasks[task.parentId] ?? null : null;
   writeAgents(ws, task, feature, { repos: config.repos, access: config.access });
   if (deps.startStack) {
     const sfile = stagesPath(ws);
@@ -424,7 +491,12 @@ function cmdUp(deps: CliDeps, argv: string[]): void {
   }
   if (!deps.space.available()) deps.agent.launchChat(ws, agentPrompt(deps, task, feature));
   deps.out(`${id} slot=${alloc.slot} endpoints=${JSON.stringify(alloc.endpoints)}`);
-  if (deps.startStack) recordStages(deps, id, [6, 7], "авто: стек запущен, рабочее место готово");
+  if (deps.startStack) {
+    recordStages(deps, id, {
+      6: `docker compose up: ${task.repos.join(", ")}`,
+      7: `endpoints: ${Object.entries(alloc.endpoints).map(([r, u]) => `${r} ${u}`).join(", ") || "нет"}`,
+    });
+  }
 }
 
 const COMMIT_TYPES: Record<TaskType, string> = { bug: "fix", task: "feat", story: "feat" };
@@ -478,6 +550,7 @@ function cmdCommit(deps: CliDeps, argv: string[]): void {
     deps.out(`${repo}: ${type}: ${subject}`);
     committed++;
   }
+  if (committed > 0) recordStages(deps, id, { 8: `${subject} (коммитов: ${committed})` });
   deps.out(committed === 0 ? "нечего коммитить: рабочее дерево чистое" : `закоммичено репозиториев: ${committed}`);
 }
 
@@ -555,7 +628,7 @@ function cmdMerge(deps: CliDeps, argv: string[]): void {
     deps.docker.composeDown(task.dockerProject, path.join(task.workspacePath, "docker-compose.yml"), false);
     task.status = "merged";
     writeJsonAtomic(path.join(deps.metaDir, "state.json"), registry);
-    recordStages(deps, id, [9], "авто: ветка влита в Фичу");
+    recordStages(deps, id, { 9: `${task.branch} влита в ${feature?.branch ?? task.parentId} (${task.repos.join(", ")})` });
     deps.out(`${id} merged into ${task.parentId}, stack stopped`);
   } else {
     deps.out(`${id} stays active (merged into feature, stack not stopped)`);
@@ -577,7 +650,12 @@ function cmdFinish(deps: CliDeps, argv: string[]): void {
   }
   const feature = task.parentId ? registry.tasks[task.parentId] ?? null : null;
   const simple = task.mode === "simple";
-  const repoDir = (repo: string) => repoPath(config, task.workspacePath, repo);
+  const repoDir = (repo: string) => {
+    const dir = simple
+      ? path.join(config.mainRoot, repo)
+      : path.join(task.workspacePath, repo);
+    return fs.existsSync(dir) ? dir : null;
+  };
   const dirty = task.repos.some((r) => {
     const p = repoDir(r);
     return !!p && deps.git.statusPorcelain(p).length > 0;
@@ -600,6 +678,7 @@ function cmdFinish(deps: CliDeps, argv: string[]): void {
     for (const repo of task.repos) {
       const dir = repoDir(repo);
       if (!dir) continue;
+      if (!deps.git.revParseVerify(dir, `refs/heads/${task.branch}`)) continue;
       deps.space.closeTerminalsByTitle(dir, `flow:${id}`);
       deps.space.setWorktree(dir, null, repo, "");
     }
@@ -613,9 +692,11 @@ function cmdFinish(deps: CliDeps, argv: string[]): void {
   }
   deps.space.hideRepo(task.workspacePath);
   const flowDir = path.join(task.workspacePath, ".flow");
-  recordStages(deps, id, [10], simple
-    ? "авто: запись снята, ветка осталась в основном клоне"
-    : "авто: стек погашен, копии удалены, слот освобождён");
+  recordStages(deps, id, {
+    10: simple
+      ? `запись снята; ветка ${task.branch} осталась в ${task.repos.map((r) => path.join(config.mainRoot, r)).join(", ")}`
+      : `стек погашен, worktree удалены: ${task.repos.join(", ")}`,
+  });
   if (fs.existsSync(flowDir)) {
     const archive = path.join(deps.metaDir, "archive", id);
     fs.mkdirSync(archive, { recursive: true });
@@ -685,13 +766,14 @@ function cmdApprove(deps: CliDeps, argv: string[]): void {
   deps.out(`approved: ${target} stage ${nStr}: ${phrase}`);
 }
 
-function recordStages(deps: CliDeps, id: string, nums: number[], report: string, metaDir = deps.metaDir): void {
+function recordStages(deps: CliDeps, id: string, reports: Record<number, string>, metaDir = deps.metaDir): void {
   const registry = readRegistry(metaDir);
   const task = registry.tasks[id];
   if (!task || !fs.existsSync(task.workspacePath)) return;
   const file = stagesPath(task.workspacePath);
   let data: StagesFile = readStages(file) ?? initStages("task", id);
-  for (const n of nums) {
+  for (const [key, report] of Object.entries(reports)) {
+    const n = Number(key);
     const s = data.stages.find((x) => x.stage === n);
     if (!s || s.status === "approved" || s.status === "passed") continue;
     if (s.status === "pending") data = setStageStatus(data, n, "running");
@@ -726,6 +808,7 @@ function cmdSwitch(deps: CliDeps, argv: string[]): void {
   for (const repo of repos) {
     const p = path.join(config.mainRoot, repo);
     if (!fs.existsSync(p)) die(deps, `main clone is missing: ${p}`);
+    if (!deps.git.revParseVerify(p, "HEAD")) die(deps, `main clone is not a git repository: ${p}`);
     let effBase = base;
     let hasBase = deps.git.revParseVerify(p, `origin/${effBase}`) || deps.git.revParseVerify(p, effBase);
     if (!hasBase) {
@@ -736,13 +819,14 @@ function cmdSwitch(deps: CliDeps, argv: string[]): void {
       }
     }
     if (!hasBase) {
-      effBase = "stage";
-      deps.out(`warning: ${base} is not in ${repo}; branching from stage instead`);
+      const fallback = normalizeRef(config.repos[repo]?.baseBranch ?? "origin/stage");
+      const fallbackExists =
+        deps.git.revParseVerify(p, `origin/${fallback}`) || deps.git.revParseVerify(p, fallback);
+      if (fallback === effBase || !fallbackExists) die(deps, `${repo}: base ${effBase} is not in ${p}`);
+      deps.out(`warning: ${effBase} is not in ${repo}; branching from ${fallback} instead`);
+      effBase = fallback;
     }
-    if (!deps.git.checkoutNew(p, branch, effBase)) {
-      die(deps, `cannot create ${branch} from ${effBase} in ${repo}: ${deps.git.lastError ?? "unknown error"}`);
-    }
-    deps.out(`${repo}: ${branch} (from ${effBase})`);
+    deps.out(`${repo}: ${branch} от ${effBase} (ветка создастся на «Старте»)`);
     bases[repo] = effBase;
   }
 
@@ -768,21 +852,12 @@ function cmdSwitch(deps: CliDeps, argv: string[]): void {
     unlock(deps.metaDir);
   }
   writeStages(stagesPath(ws), initStages("task", id));
-  recordStages(deps, id, [1, 2], "авто: задача создана, ветка отведена и проект переключён (без worktree)");
-  const feature = parentId ? registry.tasks[parentId] ?? null : null;
-  const dirOf = (repo: string) => repoPath(config, ws, repo) ?? path.join(ws, repo);
-  writeSpec(ws, task);
-  writeAgents(ws, task, feature, { repoDir: dirOf, repos: config.repos, access: config.access });
-  linkSpace(deps, config, task, feature);
-  if (deps.space.available()) {
-    for (const repo of repos) {
-      const dir = dirOf(repo);
-      const makefile = path.join(dir, "Makefile");
-      if (!fs.existsSync(makefile) || !/^dev:/m.test(fs.readFileSync(makefile, "utf8"))) continue;
-      if (!deps.space.createTerminal(dir, `flow:${id} ${repo}`, "make dev")) deps.err(`orca: cannot create the terminal for ${repo}`);
-    }
-  }
-  deps.out(`${id}: registered (simple mode, no worktree, no docker)`);
+  recordStages(deps, id, {
+    1: `задача ${id}: ${summary}`,
+    2: `основа: ${repos.map((r) => `${r} → ${bases[r] ?? "—"}`).join(", ")}`,
+  });
+  deps.out(`${id}: registered (simple mode, план без ветки и окружения)`);
+  deps.out(`next: flow up ${id} --start (кнопка «Старт») — ветка, пространство, терминалы`);
 }
 
 function cmdEdit(deps: CliDeps, argv: string[]): void {
@@ -810,6 +885,7 @@ function cmdEdit(deps: CliDeps, argv: string[]): void {
   const mainDir = (repo: string) => path.join(config.mainRoot, repo);
   const donorDir = (repo: string) => path.join(config.donorsRoot, `${repo}.git`);
   const wsDir = (repo: string) => path.join(ws, repo);
+  const materialized = task.mode === "worktree" || task.repos.some((r) => fs.existsSync(wsDir(r)));
 
   const removeWorktree = (repo: string) => {
     const dir = wsDir(repo);
@@ -875,13 +951,20 @@ function cmdEdit(deps: CliDeps, argv: string[]): void {
       }
     } else if (wasWorktree && mode === "worktree") {
       for (const repo of removed) removeWorktree(repo);
-      for (const repo of added) ensureWorktree(deps, config, task, repo);
+      if (materialized) {
+        for (const repo of added) ensureWorktree(deps, config, task, repo);
+      }
     } else if (mode === "worktree") {
-      for (const repo of task.repos) mainToBase(repo);
-      for (const repo of repos) ensureWorktree(deps, config, task, repo);
+      for (const repo of task.repos) {
+        if (fs.existsSync(wsDir(repo))) mainToBase(repo);
+      }
     } else {
-      for (const repo of removed) mainToBase(repo);
-      for (const repo of added) mainToTask(repo);
+      for (const repo of removed) {
+        if (deps.git.revParseVerify(mainDir(repo), `refs/heads/${task.branch}`)) mainToBase(repo);
+      }
+      for (const repo of added) {
+        if (deps.git.revParseVerify(mainDir(repo), `refs/heads/${task.branch}`)) mainToTask(repo);
+      }
     }
 
     task.mode = mode;

@@ -85,8 +85,8 @@ export const Tree: FC<TreeProps> = ({ tasks, selected, onSelect, onStart, onFini
       <div className="node-controls">
         <button
           className="mini"
-          title="Старт: поднять окружение"
-          disabled={t.status !== "active" || t.mode === "simple"}
+          title={t.mode === "simple" ? "Старт: ветка, пространство и терминалы" : "Старт: поднять окружение"}
+          disabled={t.status !== "active"}
           onClick={(e) => void start(e, t)}
         >
           ▶

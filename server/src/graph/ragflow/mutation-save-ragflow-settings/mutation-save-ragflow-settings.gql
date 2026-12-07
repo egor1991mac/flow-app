@@ -1,0 +1,3 @@
+extend type Mutation {
+  saveRagflowSettings(url: String!, apiKey: String, datasetIds: [String!]!): InvokeResult!
+}

@@ -4,6 +4,7 @@ import { queryTaskResolver } from "./task/query-task/query-task.resolver.ts";
 import { queryTaskStagesResolver } from "./task/query-task-stages/query-task-stages.resolver.ts";
 import { queryTaskJournalResolver } from "./task/query-task-journal/query-task-journal.resolver.ts";
 import { queryTaskBranchesResolver } from "./task/query-task-branches/query-task-branches.resolver.ts";
+import { queryTaskBranchPreviewResolver } from "./task/query-task-branch-preview/query-task-branch-preview.resolver.ts";
 import { queryTaskGitResolver } from "./task/query-task-git/query-task-git.resolver.ts";
 import { mutationTaskCreateResolver } from "./task/mutation-task-create/mutation-task-create.resolver.ts";
 import { mutationTaskEditResolver } from "./task/mutation-task-edit/mutation-task-edit.resolver.ts";
@@ -20,6 +21,9 @@ import { mutationStageApproveResolver } from "./stage/mutation-stage-approve/mut
 import { queryConfigResolver } from "./config/query-config/query-config.resolver.ts";
 import { queryConfigAccessResolver } from "./config/query-config-access/query-config-access.resolver.ts";
 import { mutationConfigSaveAccessResolver } from "./config/mutation-config-save-access/mutation-config-save-access.resolver.ts";
+import { queryRagflowSettingsResolver } from "./ragflow/query-ragflow-settings/query-ragflow-settings.resolver.ts";
+import { queryRagflowDatasetsResolver } from "./ragflow/query-ragflow-datasets/query-ragflow-datasets.resolver.ts";
+import { mutationSaveRagflowSettingsResolver } from "./ragflow/mutation-save-ragflow-settings/mutation-save-ragflow-settings.resolver.ts";
 import { queryBranchesResolver } from "./config/query-branches/query-branches.resolver.ts";
 import { queryIntakeResolver } from "./intake/query-intake/query-intake.resolver.ts";
 import { queryJobResolver } from "./job/query-job/query-job.resolver.ts";
@@ -38,6 +42,7 @@ const operations: Array<{ Query?: Record<string, unknown>; Mutation?: Record<str
   queryTaskStagesResolver,
   queryTaskJournalResolver,
   queryTaskBranchesResolver,
+  queryTaskBranchPreviewResolver,
   queryTaskGitResolver,
   mutationTaskCreateResolver,
   mutationTaskEditResolver,
@@ -54,6 +59,9 @@ const operations: Array<{ Query?: Record<string, unknown>; Mutation?: Record<str
   queryConfigResolver,
   queryConfigAccessResolver,
   mutationConfigSaveAccessResolver,
+  queryRagflowSettingsResolver,
+  queryRagflowDatasetsResolver,
+  mutationSaveRagflowSettingsResolver,
   queryBranchesResolver,
   queryIntakeResolver,
   queryJobResolver,

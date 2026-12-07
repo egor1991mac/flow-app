@@ -182,9 +182,55 @@ export const MUTATION_SAVE_ACCESS = gql`
   }
 `;
 
+export const QUERY_RAGFLOW_SETTINGS = gql`
+  query RagflowSettings {
+    ragflowSettings {
+      url
+      hasKey
+      datasetIds
+    }
+  }
+`;
+
+export const MUTATION_SAVE_RAGFLOW_SETTINGS = gql`
+  mutation SaveRagflowSettings($url: String!, $apiKey: String, $datasetIds: [String!]!) {
+    saveRagflowSettings(url: $url, apiKey: $apiKey, datasetIds: $datasetIds) {
+      ok
+      output
+      error
+      err
+    }
+  }
+`;
+
+export const QUERY_RAGFLOW_DATASETS = gql`
+  query RagflowDatasets {
+    ragflowDatasets {
+      ok
+      error
+      datasets {
+        id
+        name
+        documentCount
+        chunkCount
+      }
+    }
+  }
+`;
+
 export const QUERY_BRANCH_NAMES = gql`
   query BranchNames($parentId: String, $part: String) {
     branchNames(parentId: $parentId, part: $part)
+  }
+`;
+
+export const QUERY_BRANCH_PREVIEW = gql`
+  query BranchPreview($id: String!, $type: String!, $summary: String, $parentId: String) {
+    branchPreview(id: $id, type: $type, summary: $summary, parentId: $parentId) {
+      branch
+      featureBranch
+      featureExists
+    }
   }
 `;
 
@@ -327,24 +373,6 @@ export const MUTATION_CREATE_TASK_MR = gql`
   ${INVOKE_FIELDS}
   mutation CreateTaskMr($id: String!, $repo: String) {
     createTaskMr(id: $id, repo: $repo) {
-      ...InvokeFields
-    }
-  }
-`;
-
-export const MUTATION_SET_STAGE = gql`
-  ${INVOKE_FIELDS}
-  mutation SetStage($input: StageInput!) {
-    setStage(input: $input) {
-      ...InvokeFields
-    }
-  }
-`;
-
-export const MUTATION_APPROVE_STAGE = gql`
-  ${INVOKE_FIELDS}
-  mutation ApproveStage($input: ApproveStageInput!) {
-    approveStage(input: $input) {
       ...InvokeFields
     }
   }

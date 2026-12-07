@@ -124,8 +124,13 @@ type RepoGit {
   mrs: [MrRow!]!
 }
 
-type Intake {
-  ok: Boolean!
+type BranchPreview {
+  branch: String!
+  featureBranch: String
+  featureExists: Boolean!
+}
+
+type Intake {  ok: Boolean!
   id: String
   type: String
   ytType: String
@@ -264,4 +269,23 @@ input AccessEntryInput {
   role: String!
   login: String!
   password: String!
+}
+
+type RagflowSettings {
+  url: String!
+  hasKey: Boolean!
+  datasetIds: [String!]!
+}
+
+type RagflowDataset {
+  id: String!
+  name: String!
+  documentCount: Int!
+  chunkCount: Int!
+}
+
+type RagflowDatasetsResult {
+  ok: Boolean!
+  error: String
+  datasets: [RagflowDataset!]!
 }

@@ -34,7 +34,9 @@ export function allocatePorts(
     const ports: Record<string, number> = {};
     let busy = false;
     for (const repo of repos) {
-      const port = (config.ports[repo] ?? 0) + slot * config.offsetStep;
+      const configured = config.ports[repo];
+      if (configured === undefined) continue;
+      const port = configured + slot * config.offsetStep;
       if (busyPorts.has(port)) {
         busy = true;
         break;
@@ -43,7 +45,11 @@ export function allocatePorts(
     }
     if (busy) continue;
     const endpoints: Record<string, string> = {};
-    for (const repo of repos) endpoints[repo] = repoEndpoint(repo, ports[repo]!, config);
+    for (const repo of repos) {
+      const port = ports[repo];
+      if (port === undefined) continue;
+      endpoints[repo] = repoEndpoint(repo, port, config);
+    }
     return { slot, ports, endpoints };
   }
   throw new Error("all slots are busy: free some task environments first");

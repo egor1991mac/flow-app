@@ -7,10 +7,10 @@ Next.js UI + GraphQL BFF (Apollo Server) для управления задач�
 Быстрый старт:
 
 ```bash
-npm install      # ставит оба пакета (workspaces: server, web)
-npm run dev      # UI: http://localhost:17001 (api /graphql на :17100)
-# или как в проде, двумя процессами:
-npm run build && npm run serve   # UI http://localhost:17000, api :17100
+npm install      # ставит три пакета (workspaces: server, web, create)
+npm run dev      # UI: http://localhost:17001, создание: :17002 (api /graphql на :17100)
+# или как в проде, тремя процессами:
+npm run build && npm run serve   # UI :17000, создание :17003, api :17100
 ```
 
 `npm run dev` перезаписывает `web/.next` dev-сборкой — перед `npm run serve` нужен свежий
@@ -25,18 +25,31 @@ npm run build && npm run serve   # UI http://localhost:17000, api :17100
   быстрые Старт/Закрыть на узле.
 - **Панель задачи**: ссылки на текущую ветку и основу в GitLab, жизненный цикл
   (Старт / merge в Фичу / finish), этапы с наборами по режиму
-  (worktree — 0–10; «просто ветка» — 1, 2, 8, 9, 10), логи этапа и job, апрувы, журнал/решения.
+  (worktree — 0–10; «просто ветка» — 1–10, этап 0 скрыт), логи этапа и job, апрувы, журнал/решения.
 - **Создание задачи**: ссылка YouTrack → автозаполнение (ID, тип, название, описание, Фича
-  из Subtask или Relates), режим worktree/«просто ветка», репозитории с автопарой ui→api
-  (только worktree), основа ветки с автокомплитом и фолбэком на `stage`.
+  из Subtask или Relates), репозитории с автопарой ui→api (только worktree), основа ветки
+  с автокомплитом и фолбэком на `baseBranch` конфига. Репозитории — первый и обязательный
+  блок, обязательные поля помечены красной точкой; «Описание» вынесено в правую колонку.
+  Поле «Фича» не вводится руками — `parentId` берётся из YouTrack, а имена ветки задачи и Фичи
+  показываются превью (`branchPreview`) с пометкой «будет создана». Выбор режима скрыт:
+  создание идёт как «просто ветка». Создание — только план: копии, ветки, пространство Orca,
+  терминалы и стек появляются по кнопке «Старт».
+- **Отдельное приложение создания** (`create/`, `:17002` dev / `:17003` start): своя страница
+  с `GrillEditor`, intake и `createTask`/`switchTask`; адрес для web — `FLOW_CREATE_URL`.
 - **Старт как фоновой job**: живой лог `docker compose`, статус этапа крутится онлайн.
 - **Векторный поиск**: `поиск по памяти задач` в шапке — записи памяти задач, ранжирование
   по косинусной близости, клик открывает задачу.
-- **Меню**: общий `NavBar` в layout — `задачи`, `борда`, `доступы`; там же кнопка «картинки»
-  (модалка конвертации в webp, доступна со всех страниц).
+- **Меню**: общий `NavBar` в layout — `задачи`, `борда`, `доступы`, `настройки`; там же кнопка
+  «картинки» (модалка конвертации в webp, доступна со всех страниц).
 - **Доступы** (`/access`): общий список логинов/паролей по репозиториям, хранится в
   `.orca-flow/config.json`; сохранение пересобирает блок «Доступы» в AGENTS.md активных задач.
   Пароль скрыт, логин и пароль копируются кнопкой.
+- **Настройки RAGFlow** (`/settings`): url и api key базы знаний, ключ шифруется (aes-256-gcm)
+  и наружу не отдаётся; после сохранения — мультивыбор датасетов RAGFlow с фильтром и
+  счётчиками, выбор тоже сохраняется. Хранилище — `.orca-flow/ragflow.json` и
+  `.orca-flow/ragflow.key` (0600). BFF проксирует RAGFlow через datasource, открытого REST-прокси нет.
+- **Описание задачи — markdown**: рендер `react-markdown` + `remark-gfm`, блоки `mermaid`
+  рисуются на клиенте; кнопки «MD/Aa» (исходник) и «⛶» (на весь экран).
 - **Картинки**: пресеты sharp-cli (quality, width/height, fit, effort) — встроенные и свои
   (localStorage `flow.images.presets`), превью до/после, сохранение в выбранную папку.
 - **Описание задачи → YouTrack**: `createTask`/`editTask`/`switchTask` отправляют описание
@@ -48,9 +61,10 @@ npm run build && npm run serve   # UI http://localhost:17000, api :17100
 ## Структура
 
 ```
-package.json      npm workspaces (server, web) + скрипты dev/build/serve/typecheck
+package.json      npm workspaces (server, web, create) + скрипты dev/build/serve/typecheck
 server/           Apollo BFF: schema.gql, <домен>/query-*|mutation-*, data-sources, server.ts
 web/              Next.js: app, components, lib (apollo-клиент, graphql-документы, типы)
+create/           Next.js-приложение создания задачи (:17002 dev / :17003 start)
 flow-core/        ядро orca-flow (копия в репозитории)
 ```
 
@@ -61,6 +75,7 @@ flow-core/        ядро orca-flow (копия в репозитории)
 
 - `architecture.md` — слои, данные, векторная база, режимы запуска.
 - `api.md` — операции GraphQL и `/api/convert`.
+- `changelog.md` — сводка последних изменений.
 - `improvements.md` — отложенные задачи по simple-режиму и Orca-реестру.
 - `../TASK.md` — ТЗ, по которому проект собран.
 - `../AGENTS.md` — правила работы агента в этом проекте.

@@ -3,14 +3,14 @@
 import { useMutation, useQuery } from "@apollo/client";
 import { useEffect, useState } from "react";
 
+import { MarkdownView } from "@/components/markdown-view/markdown-view";
+
 import {
-  MUTATION_APPROVE_STAGE,
-  MUTATION_COMMIT_TASK,
   MUTATION_CREATE_TASK_MR,
+  MUTATION_COMMIT_TASK,
   MUTATION_FINISH_TASK,
   MUTATION_LAUNCH_AGENT,
   MUTATION_MERGE_TASK,
-  MUTATION_SET_STAGE,
   MUTATION_START_TASK,
   QUERY_JOB,
   QUERY_TASK_DETAIL,
@@ -37,12 +37,41 @@ interface ActiveJob {
   jobId: string;
 }
 
+interface LifecycleText {
+  start: string;
+  agent: string;
+  merge: string;
+  finish: string;
+}
+
+const lifecycleText = (task: Task): LifecycleText => {
+  const simple = task.mode === "simple";
+  const repos = task.repos.join(", ");
+  const merge =
+    task.type === "story"
+      ? "недоступно: у Фичи нет родителя"
+      : task.parentExternal
+        ? "вручную: Фича вне реестра"
+        : `влить ветку задачи в ветку Фичи ${task.parentId}`;
+  return {
+    start: simple
+      ? `ветка задачи в основном клоне (${repos}), пространство Orca, TASK.md/AGENTS.md, терминалы make dev; Docker не используется`
+      : `worktree-копии (${repos}), пространство Orca, TASK.md/AGENTS.md и стек: слот, порты, env/compose, контейнеры`,
+    agent:
+      "один чат в папке задачи; контекст — AGENTS.md, TASK.md, репозитории и ветки; копий не создаёт, чат не дублирует",
+    merge,
+    finish: simple
+      ? "снять запись из реестра и папку задачи; ветка остаётся в основном клоне"
+      : "погасить стек, удалить worktree-копии, освободить слот",
+  };
+};
+
 interface DetailProps {
   id: string;
   job: ActiveJob | null;
   onJobEnd: () => void;
   onClosed: (id: string) => void;
-  onStart: (id: string) => Promise<void>;
+  onStart: (id: string, jobId: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   onEdit: (id: string) => void;
 }
@@ -68,19 +97,6 @@ interface CommitForm {
   subject: string;
 }
 
-interface StageInput {
-  id: string;
-  n: number;
-  status: string;
-  report?: string | null;
-}
-
-interface ApproveStageInput {
-  id: string;
-  n: number;
-  phrase: string;
-}
-
 export const Detail: FC<DetailProps> = ({
   id,
   job,
@@ -91,12 +107,12 @@ export const Detail: FC<DetailProps> = ({
   onEdit,
 }) => {
   const [stageNum, setStageNum] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [phrase, setPhrase] = useState("");
   const [log, setLog] = useState("");
   const [commitForm, setCommitForm] = useState<CommitForm | null>(null);
+  const [descFull, setDescFull] = useState(false);
+  const [descSource, setDescSource] = useState(false);
 
   const activeJobId = job && job.taskId === id ? job.jobId : null;
   const { data, refetch } = useQuery<TaskDetailData>(QUERY_TASK_DETAIL, {
@@ -114,12 +130,6 @@ export const Detail: FC<DetailProps> = ({
     pollInterval: 700,
   });
 
-  const [setStage] = useMutation<{ setStage: InvokeResult }, { input: StageInput }>(
-    MUTATION_SET_STAGE
-  );
-  const [approveStage] = useMutation<{ approveStage: InvokeResult }, { input: ApproveStageInput }>(
-    MUTATION_APPROVE_STAGE
-  );
   const [startTask] = useMutation<{ startTask: StartResult }, { id: string; start: boolean }>(
     MUTATION_START_TASK
   );
@@ -145,10 +155,11 @@ export const Detail: FC<DetailProps> = ({
   useEffect(() => {
     setStageNum(null);
     setMsg(null);
-    setBusy(false);
     setPending(null);
     setLog("");
     setCommitForm(null);
+    setDescFull(false);
+    setDescSource(false);
   }, [id]);
 
   useEffect(() => {
@@ -157,7 +168,6 @@ export const Detail: FC<DetailProps> = ({
     }
     setLog(jobData.job.log);
     if (jobData.job.done) {
-      setBusy(false);
       setLog((prev) => prev + `\n— exit ${jobData.job?.code ?? ""} —\n`);
       void refetch();
       onJobEnd();
@@ -213,24 +223,12 @@ export const Detail: FC<DetailProps> = ({
   const current = getCurrentStage();
   const activeStage = stageList.find((s) => s.stage === current);
 
-  const runStage = async (status: string) => {
-    const r = await setStage({
-      variables: { input: { id: task.id, n: current, status, report: "из UI" } },
-    });
-    if (r.data) {
-      show(r.data.setStage);
-    }
-  };
-
-  const runApprove = async () => {
-    const r = await approveStage({ variables: { input: { id: task.id, n: current, phrase } } });
-    if (r.data) {
-      show(r.data.approveStage);
-    }
-  };
-
   const startClick = async () => {
-    if (!confirm(`Запустить окружение ${task.id}? Будут заняты порты, подняты контейнеры.`)) {
+    const question =
+      task.mode === "simple"
+        ? `Старт ${task.id}: создать ветку в основном клоне, пространство Orca и терминалы make dev?`
+        : `Запустить окружение ${task.id}? Будут заняты порты, подняты контейнеры.`;
+    if (!confirm(question)) {
       return;
     }
     const res = await startTask({ variables: { id: task.id, start: true } });
@@ -240,7 +238,7 @@ export const Detail: FC<DetailProps> = ({
       }
       return;
     }
-    await onStart(task.id);
+    await onStart(task.id, res.data.startTask.jobId);
   };
 
   const agentClick = async () => {
@@ -317,7 +315,7 @@ export const Detail: FC<DetailProps> = ({
 
   const getStartHint = (): string => {
     if (task.mode === "simple") {
-      return "Режим «просто ветка»: Docker не используется, dev-серверы идут в терминалах Orca (make dev)";
+      return `Старт ${task.id}: ветка в основном клоне, пространство Orca (задача → репозитории), терминалы make dev`;
     }
     if (task.status !== "active") {
       return "Только для активной задачи";
@@ -330,9 +328,9 @@ export const Detail: FC<DetailProps> = ({
       return "Задача закрыта: рабочей копии нет";
     }
     if (task.mode === "simple") {
-      return `Собирает пространство в Orca: задача → репозитории (${task.repos.join(", ")}), копии не создаёт. Затем запускает opencode на каждый репозиторий: AGENTS.md, TASK.md, flow recall и ссылки на ветки; существующие чаты не дублируются`;
+      return `Собирает пространство в Orca и открывает чат агента в папке задачи: в контексте — AGENTS.md, TASK.md, репозитории (${task.repos.join(", ")}), ветки и flow recall; копии не создаёт, существующий чат не дублируется`;
     }
-    return `Собирает workspace в Orca: Фича → задача → проекты (${task.repos.join(", ")}); если копий нет, создаёт worktree, как при создании через worktree. Затем запускает opencode на каждый репозиторий: AGENTS.md, TASK.md, flow recall и ссылки на ветки; существующие чаты не дублируются`;
+    return `Собирает workspace в Orca (Фича → задача → проекты: ${task.repos.join(", ")}) и открывает чат агента в папке задачи; если копий нет, создаёт worktree. В контексте — AGENTS.md, TASK.md, ветки и flow recall; существующий чат не дублируется`;
   };
 
   const getMergeHint = (): string => {
@@ -347,6 +345,8 @@ export const Detail: FC<DetailProps> = ({
     }
     return `Влить ${task.id} в ветку Фичи ${task.parentId}`;
   };
+
+  const lifecycle = lifecycleText(task);
 
   const stageLines = [`этап ${current}: ${activeStage?.status ?? "pending"}`];
   for (const r of activeStage?.runs ?? []) {
@@ -421,7 +421,31 @@ export const Detail: FC<DetailProps> = ({
 
         <h3>Описание</h3>
         {task.description ? (
-          <div className="description">{task.description}</div>
+          <div className={`description-wrap${descFull ? " fullscreen" : ""}`}>
+            <div className="desc-actions">
+              <button
+                className="desc-source"
+                title={descSource ? "показать разметку" : "показать исходник"}
+                onClick={() => setDescSource((value) => !value)}
+              >
+                {descSource ? "Aa" : "MD"}
+              </button>
+              <button
+                className="desc-expand"
+                title={descFull ? "свернуть описание" : "развернуть описание на весь экран"}
+                onClick={() => setDescFull((value) => !value)}
+              >
+                {descFull ? "✕" : "⛶"}
+              </button>
+            </div>
+            <div className="description">
+              {descSource ? (
+                <pre className="md-code description-source">{task.description}</pre>
+              ) : (
+                <MarkdownView source={task.description} />
+              )}
+            </div>
+          </div>
         ) : (
           <p className="hint">описания нет</p>
         )}
@@ -430,48 +454,71 @@ export const Detail: FC<DetailProps> = ({
         <div className="actions-panel">
           <div className="action-group">
             <div className="group-title">{task.type === "story" ? "Фича" : "Задача"}</div>
-            <div className="group-hint">
-              Старт поднимает окружение: слот, порты, env/compose, контейнеры (при создании ничего
-              не запускается). merge вливает ветку в Фичу, finish гасит стек и удаляет копии.
-              Коммиты и MR — в блоке справа.
-            </div>
-            <div className="action-row">
-              <button
-                className="primary"
-                disabled={pending !== null || task.status !== "active" || task.mode === "simple"}
-                title={getStartHint()}
-                onClick={() => void run("старт", startClick)}
-              >
-                ▶ Старт
-              </button>
-              <button
-                disabled={pending !== null || task.status === "closed"}
-                title={getAgentHint()}
-                onClick={() => void run("запуск агента", agentClick)}
-              >
-                Запустить агента
-              </button>
-              <button
-                disabled={
-                  pending !== null ||
-                  task.status !== "active" ||
-                  !task.parentId ||
-                  task.parentExternal
-                }
-                title={getMergeHint()}
-                onClick={() => void run("merge", mergeClick)}
-              >
-                merge в Фичу
-              </button>
-              <button
-                className="danger"
-                disabled={pending !== null || task.status === "closed"}
-                title="Гейты (грязный код, невлитая ветка, дети) требуют подтверждения"
-                onClick={() => void run("finish", finishClick)}
-              >
-                finish: закрыть
-              </button>
-            </div>
+            <table className="lifecycle">
+              <thead>
+                <tr>
+                  <th>Действие</th>
+                  <th>Что делает</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <button
+                      className="primary"
+                      disabled={pending !== null || task.status !== "active"}
+                      title={getStartHint()}
+                      onClick={() => void run("старт", startClick)}
+                    >
+                      ▶ Старт
+                    </button>
+                  </td>
+                  <td>{lifecycle.start}</td>
+                </tr>
+                <tr>
+                  <td>
+                    <button
+                      disabled={pending !== null || task.status === "closed"}
+                      title={getAgentHint()}
+                      onClick={() => void run("запуск агента", agentClick)}
+                    >
+                      Запустить агента
+                    </button>
+                  </td>
+                  <td>{lifecycle.agent}</td>
+                </tr>
+                <tr>
+                  <td>
+                    <button
+                      disabled={
+                        pending !== null ||
+                        task.status !== "active" ||
+                        !task.parentId ||
+                        task.parentExternal
+                      }
+                      title={getMergeHint()}
+                      onClick={() => void run("merge", mergeClick)}
+                    >
+                      merge в Фичу
+                    </button>
+                  </td>
+                  <td>{lifecycle.merge}</td>
+                </tr>
+                <tr>
+                  <td>
+                    <button
+                      className="danger"
+                      disabled={pending !== null || task.status === "closed"}
+                      title="Гейты (грязный код, невлитая ветка, дети) требуют подтверждения"
+                      onClick={() => void run("finish", finishClick)}
+                    >
+                      finish: закрыть
+                    </button>
+                  </td>
+                  <td>{lifecycle.finish}</td>
+                </tr>
+              </tbody>
+            </table>
             {pending && !gitPending ? (
               <div className="run-status">
                 <span className="spinner" /> {pending}…
@@ -503,57 +550,9 @@ export const Detail: FC<DetailProps> = ({
         </div>
         <p className="hint">
           {task.mode === "simple"
-            ? "Режим «просто ветка»: ветка в основном клоне, Docker нет — этапы 0, 3, 4, 5, 6, 7 скрыты (в памяти задачи остаются). Пространство в Orca: Фича → задача → репозитории, серверы живут в терминалах make dev. Закрытие снимает запись и папку задачи, ветка остаётся."
+            ? "Режим «просто ветка»: при создании только план — ветка, пространство Orca и терминалы make dev создаются по «Старту», Docker не используется. Закрытие снимает запись и папку задачи, ветка остаётся."
             : "Старт проходит этапы 6 → 7 последовательно: у выполняющегося этапа крутится лоадер, блок залит цветом статуса. Клик по этапу — его логи и действия. passed — выполнено автоматически, approved — подтверждено вами."}
         </p>
-
-        <div className="stage-actions">
-          <div className="action-group stage-action-group">
-            <div className="group-title">
-              Этап {current}: {stageDef(task, current)[0]}
-            </div>
-            <div className="group-hint">
-              running — начали, passed — отчитались, failed — провал и повтор с начала. approve
-              принимает только фразу «этап N ок» и только после passed.
-            </div>
-            <div className="action-row">
-              {(["running", "passed", "failed"] as const).map((status) => (
-                <button
-                  key={status}
-                  disabled={pending !== null || busy}
-                  title={`Отметить этап ${current} как ${status}`}
-                  onClick={() => void run("этап", () => runStage(status))}
-                >
-                  {status}
-                </button>
-              ))}
-              <input
-                placeholder={`этап ${current} ок`}
-                size={14}
-                value={phrase}
-                onChange={(e) => setPhrase(e.target.value)}
-              />
-              <button
-                className="primary"
-                disabled={pending !== null || busy}
-                onClick={() => void run("approve", runApprove)}
-              >
-                approve
-              </button>
-            </div>
-            {pending ? (
-              <div className="run-status">
-                <span className="spinner" /> {pending}…
-              </div>
-            ) : null}
-          </div>
-        </div>
-
-        {busy ? (
-          <div className="busy">
-            <span className="spinner" /> выполняется…
-          </div>
-        ) : null}
 
         {msg ? <div className={`msg ${msg.ok ? "ok" : "err"}`}>{msg.text}</div> : null}
         <button className="ghost" onClick={() => void onRefresh()}>

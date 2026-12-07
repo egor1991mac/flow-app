@@ -33,7 +33,7 @@ export interface Registry {
 }
 
 export interface RepoConfig {
-  kind?: "ui" | "api";
+  kind?: "ui" | "api" | "other";
   pair: string | null;
   baseBranch: string;
   service?: string;

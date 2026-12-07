@@ -11,6 +11,7 @@ const LINKS: ReadonlyArray<[string, string]> = [
   ["/", "задачи"],
   ["/board", "борда"],
   ["/access", "доступы"],
+  ["/settings", "настройки"],
 ];
 
 export const NavBar: FC = () => {

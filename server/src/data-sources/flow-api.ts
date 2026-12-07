@@ -182,16 +182,42 @@ export function saveAccess(input: SaveAccessInput): InvokeResult {
     if (!fs.existsSync(task.workspacePath)) continue;
     const feature = task.parentId ? registry.tasks[task.parentId] ?? null : null;
     writeAgents(task.workspacePath, task, feature, {
-      repoDir: (repo) => {
-        const local = path.join(task.workspacePath, repo);
-        return fs.existsSync(local) ? local : path.join(config.mainRoot, repo);
-      },
+      repoDir: (repo) =>
+        task.mode === "simple" ? path.join(config.mainRoot, repo) : path.join(task.workspacePath, repo),
       repos: config.repos,
       access: entries,
     });
     updated += 1;
   }
   return { ok: true, output: [`сохранено доступов: ${entries.length}; AGENTS.md пересобран у задач: ${updated}`] };
+}
+
+export function branchPreview(
+  id: string,
+  type: string,
+  summary: string | null,
+  parentId: string | null
+): { branch: string; featureBranch: string | null; featureExists: boolean } {
+  const kind = (type || "task") as TaskType;
+  const text = (summary ?? "").trim() || id;
+  const branch = branchName(id, kind, text);
+  if (kind === "story") {
+    return { branch, featureBranch: null, featureExists: false };
+  }
+  if (parentId) {
+    const known = readRegistry(META).tasks[parentId]?.branch ?? null;
+    return {
+      branch,
+      featureBranch: known ?? branchName(parentId, "story", `Фича ${parentId}`),
+      featureExists: !!known,
+    };
+  }
+  const auto = `${id}-feature`;
+  return {
+    branch,
+    featureBranch: branchName(auto, "story", `Фича для ${id}`),
+    featureExists: false,
+  };
 }
 
 export function branchNames(parentId?: string | null, part?: string | null): string[] {

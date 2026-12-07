@@ -23,7 +23,16 @@ export const AccessTable: FC = () => {
   const [msg, setMsg] = useState("");
 
   useEffect(() => {
-    if (data?.access) setRows(data.access.map((e) => ({ ...e, repos: [...e.repos] })));
+    if (data?.access) {
+      setRows(
+        data.access.map((e) => ({
+          repos: [...e.repos],
+          role: e.role,
+          login: e.login,
+          password: e.password,
+        }))
+      );
+    }
   }, [data]);
 
   const update = (index: number, patch: Partial<AccessEntry>) =>
@@ -39,13 +48,23 @@ export const AccessTable: FC = () => {
   };
 
   const save = async () => {
-    const result = await saveAccess({ variables: { taskId: null, entries: rows } });
-    const res = result.data?.saveAccess;
-    if (res?.ok) {
-      await refetch();
-      setMsg((res.output ?? []).join("\n") || "сохранено");
-    } else {
-      setMsg("ошибка: " + (res?.error ?? "неизвестно"));
+    const entries = rows.map((row) => ({
+      repos: row.repos,
+      role: row.role,
+      login: row.login,
+      password: row.password,
+    }));
+    try {
+      const result = await saveAccess({ variables: { taskId: null, entries } });
+      const res = result.data?.saveAccess;
+      if (res?.ok) {
+        await refetch();
+        setMsg((res.output ?? []).join("\n") || "сохранено");
+      } else {
+        setMsg("ошибка: " + (res?.error ?? "неизвестно"));
+      }
+    } catch (error) {
+      setMsg("ошибка: " + (error instanceof Error ? error.message : String(error)));
     }
   };
 

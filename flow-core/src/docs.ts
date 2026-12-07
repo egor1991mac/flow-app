@@ -44,6 +44,7 @@ export function writeAgents(
     const cfg = opts.repos?.[repo];
     if (!cfg) return "—";
     if (cfg.kind === "api") return "API";
+    if (cfg.kind === "other") return "прочее";
     return cfg.pair ? `UI (пара: ${cfg.pair})` : "UI";
   };
   const access = (opts.access ?? []).filter((a) => a.repos.some((r) => task.repos.includes(r)));

@@ -9,6 +9,7 @@ import {
   startJob,
   switchTask,
   branchNames,
+  branchPreview,
   taskBranches,
   ytBoard,
   ytSprints,
@@ -43,6 +44,16 @@ import type {
   YtGrill,
   GrillLaunch,
 } from "./flow-api.ts";
+import {
+  getRagflowSettings,
+  listDatasets,
+  saveRagflowSettings,
+} from "./ragflow-api.ts";
+import type {
+  RagflowDatasetsResult,
+  RagflowSettings,
+  SaveRagflowSettingsInput,
+} from "./ragflow-api.ts";
 import { indexedCount, searchMemory } from "./vector-api.ts";
 import { taskGit } from "./task-git.ts";
 import type { RepoGitRow } from "./task-git.ts";
@@ -62,7 +73,16 @@ export interface FlowApi {
   getConfig(): unknown;
   getAccess(): AccessEntry[];
   saveAccess(input: SaveAccessInput): InvokeResult;
+  getRagflowSettings(): RagflowSettings;
+  saveRagflowSettings(input: SaveRagflowSettingsInput): Promise<InvokeResult>;
+  listRagflowDatasets(): Promise<RagflowDatasetsResult>;
   getBranchNames(parentId?: string | null, part?: string | null): string[];
+  getBranchPreview(
+    id: string,
+    type: string,
+    summary: string | null,
+    parentId: string | null
+  ): { branch: string; featureBranch: string | null; featureExists: boolean };
   getJob(id: string): Job | null;
   search(q: string): { ok: boolean; indexed: number; results: SearchHit[] };
   intake(input: string): IntakeResult;
@@ -136,8 +156,29 @@ export const getDataSources = (): FlowApi => ({
     return saveAccess(input);
   },
 
+  getRagflowSettings() {
+    return getRagflowSettings();
+  },
+
+  saveRagflowSettings(input) {
+    return saveRagflowSettings(input);
+  },
+
+  listRagflowDatasets() {
+    return listDatasets();
+  },
+
   getBranchNames(parentId?: string | null, part?: string | null) {
     return branchNames(parentId, part);
+  },
+
+  getBranchPreview(
+    id: string,
+    type: string,
+    summary?: string | null,
+    parentId?: string | null
+  ) {
+    return branchPreview(id, type, summary ?? null, parentId ?? null);
   },
 
   getJob(id) {

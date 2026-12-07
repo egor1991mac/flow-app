@@ -16,7 +16,12 @@ export const STAGE_DEFS: Array<[string, string]> = [
 
 export const STAGE_DEFS_SIMPLE: Record<number, [string, string]> = {
   1: ["Чтение задачи", "поля, тип и описание из YouTrack"],
-  2: ["Ветка от основы", "ветка задачи в основном клоне"],
+  2: ["Ветка от основы", "основа выбрана, ветка создастся на «Старте»"],
+  3: ["Ветка в клоне", "ветка задачи в основном клоне"],
+  4: ["Пространство", "Orca: Фича → задача → репозитории"],
+  5: ["Техническое задание", "TASK.md и AGENTS.md задачи"],
+  6: ["Терминалы", "make dev по репозиториям"],
+  7: ["Рабочее место", "терминалы и чат по репозиториям"],
   8: ["Работа", "правки в основном клоне, локальный запуск"],
   9: ["Слияние в Фичу", "merge ветки задачи в ветку Фичи"],
   10: ["Закрытие", "запись из реестра; ветка остаётся"],
@@ -24,7 +29,7 @@ export const STAGE_DEFS_SIMPLE: Record<number, [string, string]> = {
 
 export const STAGE_SETS = {
   worktree: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-  simple: [1, 2, 8, 9, 10],
+  simple: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
 } as const;
 
 export function stageSet(task: Pick<Task, "mode"> | null | undefined): readonly number[] {

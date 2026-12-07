@@ -96,6 +96,13 @@ export interface RepoConfig {
   kind?: string | null;
   pair: string | null;
   service?: string | null;
+  baseBranch?: string | null;
+}
+
+export interface BranchPreview {
+  branch: string;
+  featureBranch?: string | null;
+  featureExists: boolean;
 }
 
 export interface AppConfig {
@@ -199,4 +206,23 @@ export interface GrillLaunch {
   ok: boolean;
   error: string | null;
   path: string;
+}
+
+export interface RagflowSettings {
+  url: string;
+  hasKey: boolean;
+  datasetIds: string[];
+}
+
+export interface RagflowDataset {
+  id: string;
+  name: string;
+  documentCount: number;
+  chunkCount: number;
+}
+
+export interface RagflowDatasetsResult {
+  ok: boolean;
+  error?: string | null;
+  datasets: RagflowDataset[];
 }

@@ -9,12 +9,13 @@ import {
   MUTATION_EDIT_TASK,
   MUTATION_SWITCH_TASK,
   QUERY_BRANCH_NAMES,
+  QUERY_BRANCH_PREVIEW,
   QUERY_CONFIG,
   QUERY_INTAKE,
   QUERY_TASK,
 } from "@/lib/graphql/documents";
 
-import type { AppConfig, IntakeResponse, InvokeResult, Task } from "@/lib/types";
+import type { AppConfig, BranchPreview, IntakeResponse, InvokeResult, Task } from "@/lib/types";
 import type { FC } from "react";
 
 interface CreateModalProps {
@@ -65,14 +66,15 @@ export const CreateModal: FC<CreateModalProps> = ({
   const ref = useRef<HTMLDialogElement | null>(null);
   const client = useApolloClient();
   const [checked, setChecked] = useState<Record<string, boolean>>({});
-  const [mode, setMode] = useState<"" | "worktree" | "switch" | "simple">("");
+  const [mode, setMode] = useState<"" | "worktree" | "switch" | "simple">("switch");
   const [link, setLink] = useState("");
   const [id, setId] = useState("");
   const [type, setType] = useState("task");
   const [summary, setSummary] = useState("");
   const [desc, setDesc] = useState("");
   const [parentId, setParentId] = useState("");
-  const [base, setBase] = useState("stage");
+  const [previewKey, setPreviewKey] = useState({ id: "", type: "task", summary: "" });
+  const [base, setBase] = useState("");
   const [baseOpen, setBaseOpen] = useState(false);
   const [baseQuery, setBaseQuery] = useState("");
   const [slug, setSlug] = useState("");
@@ -89,6 +91,24 @@ export const CreateModal: FC<CreateModalProps> = ({
     variables: { id: editId ?? "" },
   });
   const parentForBase = /^[A-Z]+-\d+$/i.test(parentId.trim()) ? parentId.trim() : null;
+  const [previewDelay, setPreviewDelay] = useState(false);
+  useEffect(() => {
+    setPreviewDelay(false);
+    const timer = setTimeout(() => setPreviewDelay(true), 300);
+    return () => clearTimeout(timer);
+  }, [id, type, summary]);
+  const { data: previewData } = useQuery<
+    { branchPreview: BranchPreview },
+    { id: string; type: string; summary: string | null; parentId: string | null }
+  >(QUERY_BRANCH_PREVIEW, {
+    skip: !open || !previewDelay || !id.trim(),
+    variables: {
+      id: id.trim(),
+      type,
+      summary: summary.trim() || null,
+      parentId: parentForBase,
+    },
+  });
   useEffect(() => {
     const timer = setTimeout(() => setBaseQuery(base), 300);
     return () => clearTimeout(timer);
@@ -115,6 +135,8 @@ export const CreateModal: FC<CreateModalProps> = ({
   );
 
   const config = configData?.config ?? null;
+  const hasRepos = Object.values(checked).some(Boolean);
+  const preview = previewData?.branchPreview ?? null;
   const baseOptions = baseNeedle && baseOpen ? (branchesData?.branchNames ?? []).slice(0, 60) : [];
   const grillContext = id.trim()
     ? {
@@ -156,40 +178,41 @@ export const CreateModal: FC<CreateModalProps> = ({
     setChecked(Object.fromEntries(task.repos.map((repo) => [repo, true])));
   }, [open, editId, editData]);
 
-  useEffect(() => {
-    if (isEdit || !config || Object.keys(checked).length > 0) {
-      return;
-    }
-    const first = config.repos.www ? "www" : Object.keys(config.repos)[0];
-    setChecked({ [first]: true });
-  }, [config, checked]);
-
   const close = () => {
     ref.current?.close();
     if (!isEdit) {
       setChecked({});
-      setMode("");
+      setMode("switch");
+      setBase("");
     }
     onClose();
   };
 
+  const defaultBaseFor = (selected: Record<string, boolean>) => {
+    const first = Object.keys(selected).find((repo) => selected[repo]);
+    return first ? (config?.repos[first]?.baseBranch ?? "").replace(/^origin\//, "") : "";
+  };
+
   const toggleRepo = (repo: string, pair: string | null) => {
-    setChecked((prev) => {
-      const next = { ...prev, [repo]: !prev[repo] };
-      if (mode === "worktree" && pair) {
-        if (next[repo]) {
-          next[pair] = true;
-        } else {
-          const stillNeeded = Object.entries(next).some(
-            ([r, on]) => on && config?.repos[r]?.pair === pair
-          );
-          if (!stillNeeded) {
-            next[pair] = false;
-          }
+    const prevDefault = defaultBaseFor(checked);
+    const next = { ...checked, [repo]: !checked[repo] };
+    if (mode === "worktree" && pair) {
+      if (next[repo]) {
+        next[pair] = true;
+      } else {
+        const stillNeeded = Object.entries(next).some(
+          ([r, on]) => on && config?.repos[r]?.pair === pair
+        );
+        if (!stillNeeded) {
+          next[pair] = false;
         }
       }
-      return next;
-    });
+    }
+    setChecked(next);
+    const nextDefault = defaultBaseFor(next);
+    if (!base.trim() || base === prevDefault) {
+      setBase(nextDefault);
+    }
   };
 
   const defaultBaseFromParent = async (parent: string) => {
@@ -293,16 +316,16 @@ export const CreateModal: FC<CreateModalProps> = ({
       setMsg("выбери режим");
       return;
     }
-    if (!base.trim()) {
-      setMsg("укажи основу");
-      return;
-    }
     if (!repos) {
       setMsg("выбери хотя бы один репозиторий");
       return;
     }
+    if (!base.trim()) {
+      setMsg("укажи основу");
+      return;
+    }
     if (mode === "switch") {
-      setMsg("создаю ветку и переключаю проект…");
+      setMsg("создаю план: ветка и окружение появятся по кнопке «Старт»…");
       const res = await switchMutation({
         variables: {
           input: {
@@ -330,7 +353,7 @@ export const CreateModal: FC<CreateModalProps> = ({
       setMsg("укажи ID задачи");
       return;
     }
-    setMsg("создание…");
+    setMsg("создаю план: копии и стек появятся по кнопке «Старт»…");
     const res = await createMutation({
       variables: {
         input: {
@@ -356,7 +379,7 @@ export const CreateModal: FC<CreateModalProps> = ({
   return (
     <dialog
       ref={ref}
-      className="modal"
+      className="modal split"
       onClose={onClose}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -370,171 +393,155 @@ export const CreateModal: FC<CreateModalProps> = ({
           ✕
         </button>
       </div>
-      <div className="modal-grid">
-        {isEdit ? null : (
+      <div className="modal-split">
+        <div className="modal-grid">
           <label className="wide">
-            <span className="form-title">Ссылка на YouTrack</span>
-            <span className="inline-row">
-              <input
-                value={link}
-                placeholder="https://youtrack.realt.by/issue/REALT-…"
-                disabled={locked}
-                onChange={(e) => setLink(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void loadFromYouTrack();
-                  }
-                }}
-              />
-              <button
-                className={loading ? "loading" : ""}
-                disabled={loading}
-                onClick={() => void loadFromYouTrack()}
-              >
-                Загрузить
-              </button>
+            <span className="form-title required">Репозитории</span>
+            <span className="repo-list">
+              {Object.entries(config?.repos ?? {}).map(([repo, cfg]) => (
+                <label key={repo}>
+                  <input
+                    type="checkbox"
+                    checked={!!checked[repo]}
+                    disabled={locked}
+                    onChange={() => toggleRepo(repo, cfg.pair)}
+                  />
+                  {repo}
+                </label>
+              ))}
+            </span>
+            <span className="field-note">
+              {isEdit
+                ? "тип и Фича не меняются; новые репозитории получат worktree, снятые — потеряют копию, стек будет остановлен, Старт пересоберёт env/compose"
+                : mode === "worktree"
+                  ? "выбери репозиторий и режим; пары ui→api подхватываются автоматически"
+                  : "сначала выбери репозиторий; пары не добавляются: только отмеченные"}
             </span>
           </label>
-        )}
-        <label>
-          <span className="form-title">ID</span>
-          <input
-            value={id}
-            disabled={locked || isEdit}
-            onChange={(e) => setId(e.target.value)}
-          />
-        </label>
-        <label>
-          <span className="form-title">Тип</span>
-          <select
-            value={type}
-            disabled={locked || isEdit}
-            onChange={(e) => setType(e.target.value)}
-          >
-            <option value="task">task</option>
-            <option value="bug">bug</option>
-            <option value="story">story</option>
-          </select>
-        </label>
-        <label className="wide">
-          <span className="form-title">Название</span>
-          <input value={summary} disabled={locked} onChange={(e) => setSummary(e.target.value)} />
-        </label>
-        <label className="wide">
-          <span className="form-title">Описание</span>
-          <GrillEditor
-            open={open}
-            slug={slug}
-            context={grillContext}
-            value={desc}
-            disabled={locked}
-            autoWatch={!isEdit}
-            onChange={setDesc}
-            onResult={(markdown) => {
-              setDesc(markdown);
-              setSummary((prev) => prev || grillTitle(markdown));
-            }}
-          />
-        </label>
-        <label>
-          <span className="form-title">Фича (parentId)</span>
-          <input
-            value={parentId}
-            disabled={locked || isEdit}
-            onChange={(e) => {
-              setParentId(e.target.value);
-              void defaultBaseFromParent(e.target.value.trim());
-            }}
-          />
-        </label>
-        <label>
-          <span className="form-title">Режим</span>
-          <select
-            value={mode}
-            disabled={locked}
-            onChange={(e) => {
-              const m = e.target.value as "" | "worktree" | "switch" | "simple";
-              setMode(m);
-              setMsg(
-                m === "switch"
-                  ? "создастся ветка задачи от основы и переключится основной клон — без worktree и Docker; серверы поднимутся в терминалах Orca (make dev)"
-                  : ""
-              );
-            }}
-          >
-            {isEdit ? null : (
-              <option value="" disabled>
-                не выбран
-              </option>
-            )}
-            <option value="worktree">worktree: копии + Docker по кнопке</option>
-            <option value={isEdit ? "simple" : "switch"}>
-              просто ветка в основном клоне
-            </option>
-          </select>
-        </label>
-        {isEdit ? null : (
+          {isEdit ? null : (
+            <label className="wide">
+              <span className="form-title">Ссылка на YouTrack</span>
+              <span className="inline-row">
+                <input
+                  value={link}
+                  placeholder="https://youtrack.realt.by/issue/REALT-…"
+                  disabled={locked}
+                  onChange={(e) => setLink(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void loadFromYouTrack();
+                    }
+                  }}
+                />
+                <button
+                  className={loading ? "loading" : ""}
+                  disabled={loading}
+                  onClick={() => void loadFromYouTrack()}
+                >
+                  Загрузить
+                </button>
+              </span>
+            </label>
+          )}
+          <label>
+            <span className={`form-title${isEdit ? "" : " required"}`}>ID</span>
+            <input
+              value={id}
+              disabled={locked || isEdit}
+              onChange={(e) => setId(e.target.value)}
+            />
+          </label>
+          <label>
+            <span className="form-title">Тип</span>
+            <select
+              value={type}
+              disabled={locked || isEdit}
+              onChange={(e) => setType(e.target.value)}
+            >
+              <option value="task">task</option>
+              <option value="bug">bug</option>
+              <option value="story">story</option>
+            </select>
+          </label>
           <label className="wide">
-            <span className="form-title">Основа: от какой ветки отвести</span>
-            <span className="combo">
-              <input
-                value={base}
-                disabled={locked}
-                onChange={(e) => {
-                  setBase(e.target.value);
-                  setBaseOpen(true);
-                }}
-                onFocus={() => setBaseOpen(true)}
-                onBlur={() => setBaseOpen(false)}
-              />
-              {baseOptions.length > 0 ? (
-                <span className="combo-list">
-                  {baseOptions.map((b) => (
-                    <button
-                      key={b}
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        setBase(b);
-                        setBaseOpen(false);
-                      }}
-                    >
-                      {b}
-                    </button>
-                  ))}
+            <span className="form-title required">Название</span>
+            <input value={summary} disabled={locked} onChange={(e) => setSummary(e.target.value)} />
+          </label>
+          <label className="wide">
+            <span className="form-title">Ветки</span>
+            <span className="branch-preview">
+              <span>
+                задача:{" "}
+                <code>{preview?.branch || "заполнится после ID и названия"}</code>
+              </span>
+              {preview?.featureBranch ? (
+                <span>
+                  фича: <code>{preview.featureBranch}</code>
+                  {preview.featureExists ? "" : " — будет создана"}
                 </span>
               ) : null}
             </span>
-            <span className="field-note">
-              по умолчанию stage; из parentId подставляется ветка Фичи; подсказки — от 3 введённых
-              символов; если основы нет в репозитории — фолбэк на stage с предупреждением
-            </span>
           </label>
-        )}
-        <label className="wide">
-          <span className="form-title">Репозитории</span>
-          <span className="repo-list">
-            {Object.entries(config?.repos ?? {}).map(([repo, cfg]) => (
-              <label key={repo}>
+          {isEdit ? null : (
+            <label className="wide">
+              <span className="form-title required">Основа: от какой ветки отвести</span>
+              <span className="combo">
                 <input
-                  type="checkbox"
-                  checked={!!checked[repo]}
-                  disabled={locked}
-                  onChange={() => toggleRepo(repo, cfg.pair)}
+                  value={base}
+                  placeholder={hasRepos ? "" : "сначала выбери репозиторий"}
+                  disabled={locked || !hasRepos}
+                  onChange={(e) => {
+                    setBase(e.target.value);
+                    setBaseOpen(true);
+                  }}
+                  onFocus={() => setBaseOpen(true)}
+                  onBlur={() => setBaseOpen(false)}
                 />
-                {repo}
-              </label>
-            ))}
-          </span>
-          <span className="field-note">
-            {isEdit
-              ? "тип и Фича не меняются; новые репозитории получат worktree, снятые — потеряют копию, стек будет остановлен, Старт пересоберёт env/compose"
-              : mode === "worktree"
-                ? "пары ui→api подхватываются автоматически"
-                : "пары не добавляются: только отмеченные"}
-          </span>
-        </label>
+                {baseOptions.length > 0 ? (
+                  <span className="combo-list">
+                    {baseOptions.map((b) => (
+                      <button
+                        key={b}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setBase(b);
+                          setBaseOpen(false);
+                        }}
+                      >
+                        {b}
+                      </button>
+                    ))}
+                  </span>
+                ) : null}
+              </span>
+              <span className="field-note">
+                по умолчанию — baseBranch выбранного репозитория; из Фичи задачи подставляется её
+                ветка; подсказки — от 3 введённых символов; если основы нет в репозитории — фолбэк на
+                baseBranch с предупреждением
+              </span>
+            </label>
+          )}
+        </div>
+        <div className="modal-grid side">
+          <label className="wide">
+            <span className="form-title">Описание</span>
+            <GrillEditor
+              open={open}
+              slug={slug}
+              context={grillContext}
+              value={desc}
+              disabled={locked}
+              autoWatch={!isEdit}
+              onChange={setDesc}
+              onResult={(markdown) => {
+                setDesc(markdown);
+                setSummary((prev) => prev || grillTitle(markdown));
+              }}
+            />
+          </label>
+        </div>
       </div>
       <div className="modal-actions">
         <span className="sub">{msg}</span>

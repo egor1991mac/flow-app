@@ -180,6 +180,25 @@ button.primary:hover {
   border-color: var(--accent-strong);
   color: #0e1016;
 }
+a.primary {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 13px;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(109, 109, 242, 0.35);
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+a.primary:hover {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: #0e1016;
+}
 button.danger {
   color: var(--fail);
   border-color: rgba(248, 113, 113, 0.35);
@@ -354,7 +373,99 @@ h3 {
   background: var(--surface-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  padding: 12px 14px;
+  padding: 12px 78px 12px 14px;
+}
+.description-wrap {
+  position: relative;
+}
+.desc-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+}
+.desc-actions button {
+  padding: 2px 8px;
+  font-size: 12px;
+  opacity: 0.65;
+}
+.desc-actions button:hover {
+  opacity: 1;
+}
+.description-wrap.fullscreen {
+  position: fixed;
+  inset: 20px;
+  z-index: 40;
+  padding: 44px 18px 18px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+.description-wrap.fullscreen .description {
+  max-height: none;
+  height: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.description-wrap.fullscreen .desc-actions {
+  top: 8px;
+  right: 10px;
+}
+.description-source {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.description h1,
+.description h2,
+.description h3 {
+  margin: 12px 0 6px;
+  font-size: 14px;
+  color: var(--text);
+}
+.description p {
+  margin: 6px 0;
+}
+.description ul,
+.description ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.description code {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.description pre.md-code {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+}
+.description pre.md-code code {
+  background: transparent;
+  padding: 0;
+}
+.description table {
+  margin: 8px 0;
+}
+.description a {
+  color: var(--accent-strong);
+}
+.description .mermaid,
+.description .mermaid-error {
+  margin: 8px 0;
+}
+.description .mermaid svg {
+  max-width: 100%;
+  height: auto;
 }
 
 .stages {
@@ -606,14 +717,6 @@ h3 {
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
-.stage-actions {
-  margin-top: 12px;
-}
-.stage-actions .action-group {
-  background: rgba(27, 31, 42, 0.7);
-  border-style: dashed;
-}
-
 .run-status {
   display: flex;
   align-items: center;
@@ -767,6 +870,26 @@ tr:last-child td {
   gap: 14px 16px;
   padding: 20px 22px;
 }
+.modal.split {
+  width: min(1240px, 96vw);
+}
+.modal-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.modal-split > .modal-grid + .modal-grid {
+  border-left: 1px solid var(--line);
+}
+.modal-grid.side {
+  grid-template-columns: 1fr;
+}
+.modal-grid.side > label {
+  min-height: 100%;
+}
+.modal-grid.side textarea.md-editor {
+  flex: 1;
+  min-height: 300px;
+}
 .modal-grid label {
   display: flex;
   flex-direction: column;
@@ -815,6 +938,16 @@ tr:last-child td {
   font-size: 12px;
   margin-right: 4px;
 }
+.form-title.required::after {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--fail);
+  vertical-align: middle;
+}
 .inline-row {
   display: flex;
   gap: 8px;
@@ -843,6 +976,22 @@ tr:last-child td {
 .field-note {
   color: var(--muted);
   font-size: 10.5px;
+}
+.branch-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.branch-preview code {
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .modal.yt-modal {
   width: min(880px, 94vw);
@@ -1306,6 +1455,13 @@ tr:last-child td {
   min-width: 0;
 }
 
+.lifecycle {
+  margin: 4px 0 12px;
+}
+.lifecycle td:first-child {
+  white-space: nowrap;
+}
+
 .board-main {
   display: block;
   height: auto;
@@ -1418,4 +1574,88 @@ tr:last-child td {
 .board-card-date {
   font-size: 10.5px;
   color: var(--muted);
+}
+
+.ragflow-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-bottom: 14px;
+}
+.ragflow-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.ragflow-form input,
+.ragflow-filter {
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 13px;
+}
+.ragflow-form input {
+  width: 340px;
+  max-width: 100%;
+}
+.ragflow-form input:focus,
+.ragflow-filter:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.ragflow-datasets-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 20px 0 10px;
+}
+.ragflow-datasets-head h3 {
+  margin: 0;
+}
+.ragflow-filter {
+  width: 240px;
+}
+.ragflow-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+.ragflow-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+}
+.ragflow-row input {
+  accent-color: var(--accent);
+}
+.ragflow-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ragflow-counts {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ragflow-error {
+  color: var(--fail);
 }
