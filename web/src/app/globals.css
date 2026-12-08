@@ -1339,6 +1339,18 @@ tr:last-child td {
   pointer-events: none;
   -webkit-user-drag: none;
 }
+.images-size {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(6, 8, 12, 0.65);
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 .images-divider {
   position: absolute;
   top: 0;
@@ -1492,6 +1504,22 @@ tr:last-child td {
   padding: 4px 6px;
   font: inherit;
   font-size: 12px;
+}
+.images-field input[type="number"] {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.images-field input[type="number"]:focus,
+.images-field select:focus {
+  outline: none;
+  border-color: var(--accent);
 }
 .images-check {
   flex-direction: row;

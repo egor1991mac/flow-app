@@ -170,11 +170,21 @@ interface ConvertedFile {
   url: string | null;
   error: string | null;
   compare: number;
+  size: { width: number; height: number } | null;
   file: File;
   settings: Settings;
 }
 
 const kb = (bytes: number) => `${Math.round(bytes / 1024)} КБ`;
+
+const safeFileName = (name: string, fallback: string): string => {
+  const cleaned = name
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-")
+    .trim()
+    .replace(/^\.+$/, "")
+    .replace(/[. ]+$/, "");
+  return cleaned || fallback;
+};
 
 interface RangeFieldProps {
   label: string;
@@ -198,6 +208,31 @@ const RangeField: FC<RangeFieldProps> = ({ label, hint, value, min, max, step = 
       max={max}
       step={step}
       value={value || "0"}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  </label>
+);
+
+interface NumberFieldProps {
+  label: string;
+  hint: string;
+  value: string;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (value: string) => void;
+}
+
+const NumberField: FC<NumberFieldProps> = ({ label, hint, value, min, max, step = 10, onChange }) => (
+  <label className="images-field" title={hint}>
+    <span>{label}</span>
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      placeholder="авто"
+      value={value}
       onChange={(event) => onChange(event.target.value)}
     />
   </label>
@@ -369,6 +404,7 @@ export const ImageBatch: FC = () => {
           url: null,
           error: await response.text(),
           compare: 50,
+          size: null,
           file,
           settings,
         });
@@ -386,6 +422,7 @@ export const ImageBatch: FC = () => {
         url,
         error: null,
         compare: 50,
+        size: null,
         file,
         settings,
       });
@@ -468,7 +505,7 @@ export const ImageBatch: FC = () => {
     try {
       const dir = await window.showDirectoryPicker({ mode: "readwrite" });
       for (const result of ready) {
-        const handle = await dir.getFileHandle(result.name.trim() || "image.webp", { create: true });
+        const handle = await dir.getFileHandle(safeFileName(result.name, "image.webp"), { create: true });
         const writable = await handle.createWritable();
         await writable.write(await (await fetch(result.url as string)).blob());
         await writable.close();
@@ -763,7 +800,28 @@ export const ImageBatch: FC = () => {
                     onPointerDown={dragCompare(result.id)}
                     onPointerMove={dragCompare(result.id)}
                   >
-                    <img className="images-thumb" src={result.beforeUrl} alt="до" />
+                    <img
+                      className="images-thumb"
+                      src={result.beforeUrl}
+                      alt="до"
+                      onLoad={(event) => {
+                        const image = event.currentTarget;
+                        const size = {
+                          width: image.naturalWidth,
+                          height: image.naturalHeight,
+                        };
+                        setResults((prev) =>
+                          prev.map((item) =>
+                            item.id === result.id && !item.size ? { ...item, size } : item
+                          )
+                        );
+                      }}
+                    />
+                    {result.size ? (
+                      <span className="images-size">
+                        {result.size.width}×{result.size.height}
+                      </span>
+                    ) : null}
                     {result.url ? (
                       <>
                         <img
@@ -828,22 +886,22 @@ export const ImageBatch: FC = () => {
                         max={6}
                         onChange={(effort) => updateSettings(result.id, { effort })}
                       />
-                      <RangeField
+                      <NumberField
                         label="ширина"
-                        hint="Ширина в px; 0 — без ресайза. Ресайз включается только вместе с шириной"
+                        hint="Ширина в px; 0 или пусто — без ресайза. Ресайз включается только вместе с шириной"
                         value={result.settings.width}
                         min={0}
-                        max={4000}
-                        step={10}
+                        max={20000}
+                        step={1}
                         onChange={(width) => updateSettings(result.id, { width })}
                       />
-                      <RangeField
+                      <NumberField
                         label="высота"
-                        hint="Высота в px; 0 — по пропорции. Работает только вместе с шириной"
+                        hint="Высота в px; 0 или пусто — по пропорции. Работает только вместе с шириной"
                         value={result.settings.height}
                         min={0}
-                        max={4000}
-                        step={10}
+                        max={20000}
+                        step={1}
                         onChange={(height) => updateSettings(result.id, { height })}
                       />
                       <RangeField
